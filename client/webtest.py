@@ -433,6 +433,35 @@ def history_for(day_str):
 _config_cache = {"attrs": {}}   # key -> atributo normalizado (whitelist de gravacao)
 _write_lock = threading.Lock()
 
+# Acoes destrutivas que esta interface nunca grava.
+BLOCKED_KEYS = {
+    "oneClickRestoreToFactorySetting":
+        "restauração de fábrica bloqueada nesta interface (apaga toda a configuração do inversor)",
+}
+
+
+def _load_pt():
+    """Traducao pt-BR (o servidor so traz en/zh). Ver client/config_pt.json."""
+    try:
+        with open(os.path.join(HERE, "config_pt.json"), encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception as e:
+        print(f"(aviso: sem traducao pt-BR: {e})")
+        d = {}
+    for k in ("groups", "names", "help", "options", "generic", "units"):
+        d.setdefault(k, {})
+    return d
+
+
+PT = _load_pt()
+
+
+def _pt_option(key, value, text):
+    t = PT["options"].get(key, {}).get(str(value))
+    if t:
+        return t
+    return PT["generic"].get(str(text).strip().lower(), str(text))
+
 # "40~58.4", "40 - 58.4", "40.0-58.4", "10 to 120", "-10～50"
 _RANGE_RE = re.compile(
     r"(-?\d+(?:[.,]\d+)?)\s*(?:~|～|–|—|to|até|至|-)\s*(-?\d+(?:[.,]\d+)?)", re.I)
@@ -454,7 +483,8 @@ def _norm_attr(a, state_fields):
     for e in a.get("enumValueDisplays") or []:
         if isinstance(e, dict) and e.get("value") is not None:
             text = e.get("text")
-            opts.append({"value": e["value"], "text": str(text if text is not None else e["value"])})
+            text = str(text if text is not None else e["value"])
+            opts.append({"value": e["value"], "text": _pt_option(key, e["value"], text), "orig": text})
     sf = state_fields.get(key) if isinstance(state_fields.get(key), dict) else {}
     rng = parse_range(a.get("hint"))
     vt = a.get("valueType")
@@ -465,14 +495,26 @@ def _norm_attr(a, state_fields):
     else:
         kind = "other"
     why = None
-    if kind == "number" and rng is None and not ALLOW_UNBOUNDED:
+    if key in BLOCKED_KEYS:
+        why = BLOCKED_KEYS[key]
+    elif a.get("isWritableConfigAttribute") is False:
+        why = "o servidor marca este parâmetro como somente leitura"
+    elif kind == "number" and rng is None and not ALLOW_UNBOUNDED:
         why = "faixa permitida desconhecida (o servidor não informou limites)"
     elif kind == "other":
         why = "tipo de valor não suportado nesta versão"
+    # operationMode 2 = "Write" (sem leitura), como o reset de fabrica
+    readable = a.get("isReadableConfigAttribute") is not False and a.get("operationMode") != 2
+    name_orig = a.get("name") or sf.get("nameDisplay") or key
+    unit = a.get("unit") or sf.get("unit") or ""
     return {
         "key": key,
-        "name": a.get("name") or sf.get("nameDisplay") or key,
-        "unit": a.get("unit") or sf.get("unit") or "",
+        "name": PT["names"].get(key, name_orig),
+        "nameOrig": name_orig,
+        "help": PT["help"].get(key, ""),
+        "unit": PT["units"].get(unit, unit),
+        "readable": readable,
+        "warn": bool(a.get("isWarningBeforeSetting")),
         "hint": a.get("hint") or "",
         "valueType": vt,
         "operationMode": a.get("operationMode"),
@@ -517,7 +559,8 @@ def load_config():
             items.append(na)
             attrs[na["key"]] = na
         if items:
-            groups.append({"name": g.get("name") or g.get("key") or "Parâmetros", "attributes": items})
+            name = PT["groups"].get(g.get("key"), g.get("name") or g.get("key") or "Parâmetros")
+            groups.append({"name": name, "attributes": items})
     _config_cache["attrs"] = attrs
     return {"groups": groups, "allowUnbounded": ALLOW_UNBOUNDED}
 
@@ -611,6 +654,8 @@ def read_config(key):
     a = _config_cache["attrs"].get(key)
     if a is None:
         raise ValueError("parâmetro fora da lista de configurações deste inversor")
+    if not a["readable"]:
+        raise ValueError("este parâmetro não pode ser lido (somente gravação)")
     _, dev_id = ensure_device()
     with _read_sem:
         j = api_post(f"/remote/device/config/read?deviceId={dev_id}", {"id": dev_id, "key": key})
@@ -697,6 +742,7 @@ th:first-child,td:first-child{text-align:left}
 .cfghead .val{text-align:right}
 .cfghead .cur{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 .cfgmeta{font-size:12px;color:var(--ink2);margin-top:2px}
+.cfghelp{font-size:13px;color:var(--ink2);margin-top:2px;line-height:1.4}
 .cfgedit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .cfgedit select,.cfgedit input{font:inherit;color:var(--ink);background:var(--surface);
  border:1px solid var(--ring);border-radius:8px;padding:6px 8px;min-width:140px}
@@ -969,9 +1015,12 @@ async function post(url,body){
 function mk(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 const fmtNum=v=>Number(v).toLocaleString('pt-BR',{maximumFractionDigits:3});
 const withUnit=(v,u)=>v==null||v===''?'--':(u?v+' '+u:''+v);
-function optText(a,v){const o=a.options.find(o=>String(o.value)===String(v));return o?o.text:null;}
+/* acha a opcao pelo valor bruto ou pelo texto original (ingles) que o inversor devolve */
+function optFind(a,v){if(v==null)return null;const s=String(v);
+ return a.options.find(o=>String(o.value)===s)||a.options.find(o=>o.orig===s)||null;}
+function optText(a,v){const o=optFind(a,v);return o?o.text:null;}
 function curText(a){
- if(a.kind==='enum'&&a.current!=null){const t=optText(a,a.current);if(t)return t;}
+ if(a.kind==='enum'){for(const v of [a.current,a.currentDisplay]){const t=optText(a,v);if(t)return t;}}
  return withUnit(a.currentDisplay??a.current,a.unit);
 }
 function setSt(st,kind,text){st.hidden=false;st.className='st '+kind;st.textContent=text;}
@@ -988,7 +1037,7 @@ async function loadConfig(){
 }
 /* le todos os parametros do inversor, 3 por vez (o servidor tambem limita) */
 async function readAll(gen){
- const all=(cfg.groups||[]).flatMap(g=>g.attributes);
+ const all=(cfg.groups||[]).flatMap(g=>g.attributes).filter(a=>a.readable);
  let next=0,done=0,live=0;
  const prog=()=>{$('cfgStatus').textContent=done<all.length
   ?`Lendo do inversor: ${done}/${all.length}`
@@ -1014,15 +1063,17 @@ function renderConfig(){
 function cfgRow(a){
  const row=mk('div','cfgrow'),head=mk('div','cfghead'),who=mk('div','who');
  who.append(mk('b',null,a.name));
+ if(a.help)who.append(mk('div','cfghelp',a.help));
  const meta=[];
  if(a.kind==='number'&&a.range)meta.push(`faixa ${fmtNum(a.range[0])} a ${fmtNum(a.range[1])}${a.unit?' '+a.unit:''}`);
  else if(a.hint)meta.push(a.hint);
- meta.push(a.key);
+ if(a.nameOrig&&a.nameOrig!==a.name)meta.push(a.nameOrig);
  who.append(mk('div','cfgmeta',meta.join(' · ')));
- const val=mk('div','val'),cur=mk('div','cur',curText(a)),src=mk('div','cfgmeta','aguardando leitura…');
+ const val=mk('div','val'),cur=mk('div','cur',a.readable?curText(a):'—'),
+  src=mk('div','cfgmeta',a.readable?'aguardando leitura…':'somente gravação');
  val.append(cur,src);
  const bEdit=mk('button',null,'Alterar');
- bEdit.disabled=true;  /* libera depois da leitura do inversor */
+ bEdit.disabled=a.readable||!a.writable;  /* libera depois da leitura do inversor */
  head.append(who,val,bEdit);row.append(head);
  if(!a.writable)row.append(mk('div','blocked','Edição bloqueada: '+a.why));
  const editor=mk('div','cfgedit'),st=mk('div','st');editor.hidden=true;st.hidden=true;
@@ -1046,7 +1097,8 @@ async function readOne(a,expected){
  u.cur.textContent=curText(a);u.src.title='';
  u.src.textContent='ao vivo · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
  if(after){
-  const same=String(v)===String(expected)||(a.kind==='enum'&&String(v)===optText(a,expected))||
+  const fo=a.kind==='enum'?optFind(a,v):null;
+  const same=String(v)===String(expected)||(fo&&String(fo.value)===String(expected))||
    (v!==''&&!isNaN(Number(v))&&!isNaN(Number(expected))&&Math.abs(Number(v)-Number(expected))<1e-6);
   if(same)setSt(u.st,'ok','Confirmado no inversor: '+curText(a));
   else setSt(u.st,'bad','O inversor ainda mostra '+curText(a)+'. Pode levar alguns segundos — use "Recarregar do inversor".');
@@ -1058,8 +1110,9 @@ function openEditor(a,editor,st,cur){
  let input;
  if(a.kind==='enum'){
   input=document.createElement('select');
+  const sel=optFind(a,a.current)||optFind(a,a.currentDisplay);
   for(const o of a.options){const op=document.createElement('option');op.value=String(o.value);op.textContent=o.text;
-   if(String(o.value)===String(a.current))op.selected=true;input.append(op);}
+   if(sel&&o===sel)op.selected=true;input.append(op);}
  }else{
   input=document.createElement('input');input.type='number';input.step='any';input.inputMode='decimal';
   if(a.range){input.min=a.range[0];input.max=a.range[1];}
@@ -1079,7 +1132,8 @@ function openEditor(a,editor,st,cur){
     setSt(st,'bad',`Fora da faixa permitida (${fmtNum(a.range[0])} a ${fmtNum(a.range[1])} ${a.unit}).`);return;}
    val=v;shown=withUnit(fmtNum(v),a.unit);
   }
-  if(String(val)===String(a.current)){setSt(st,'info','Esse já é o valor atual.');return;}
+  const curOpt=a.kind==='enum'?(optFind(a,a.current)||optFind(a,a.currentDisplay)):null;
+  if(String(val)===String(curOpt?curOpt.value:a.current)){setSt(st,'info','Esse já é o valor atual.');return;}
   confirmWrite(a,val,shown,editor,st,cur);
  };
 }
@@ -1087,7 +1141,8 @@ function confirmWrite(a,val,shown,editor,st,cur){
  const d=$('dlg');
  $('dlgName').textContent=a.name;
  $('dlgChange').replaceChildren(mk('span',null,curText(a)),mk('span','muted',' → '),mk('b',null,shown));
- $('dlgNote').textContent='O comando vai para o inversor pela nuvem da Siseli. Confira o valor antes de confirmar.';
+ $('dlgNote').textContent=(a.warn?'⚠ O fabricante pede atenção antes de alterar este parâmetro. ':'')+
+  'O comando vai para o inversor pela nuvem da Siseli. Confira o valor antes de confirmar.';
  $('dlgOk').disabled=false;
  $('dlgCancel').onclick=()=>d.close();
  $('dlgOk').onclick=async()=>{
@@ -1097,6 +1152,7 @@ function confirmWrite(a,val,shown,editor,st,cur){
   if(!r.ok){setSt(st,'bad','Não gravado: '+(r.message||'erro desconhecido'));return;}
   editor.hidden=true;
   a.current=val;a.currentDisplay=a.kind==='enum'?null:val;cur.textContent=shown;
+  if(!a.readable){setSt(st,'ok','Comando aceito'+(r.message?' ('+r.message+')':'')+'. Este parâmetro não pode ser lido de volta.');return;}
   setSt(st,'ok','Comando aceito'+(r.message?' ('+r.message+')':'')+'. Conferindo no inversor…');
   setTimeout(()=>readOne(a,val),4000);
  };
