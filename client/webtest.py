@@ -7,8 +7,9 @@ Siseli por tras (sem CORS). Na primeira vez pede conta/senha; depois reutiliza
 os tokens salvos em client/.amphere_token.json (renova sozinho por ~30 dias).
 
 Uso:
-    python3 client/webtest.py            # usa o cache de tokens
-    python3 client/webtest.py --login    # forca novo login
+    python3 client/webtest.py                    # usa o cache de tokens
+    python3 client/webtest.py --login            # forca novo login
+    python3 client/webtest.py --allow-unbounded  # libera gravar numericos sem faixa conhecida
 Depois abra http://127.0.0.1:8777
 """
 
@@ -16,8 +17,11 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
+import re
+import secrets
 import string
 import sys
 import threading
@@ -43,6 +47,15 @@ HOST, PORT = "127.0.0.1", 8777
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(HERE, ".amphere_token.json")
 HISTORY_SAMPLE = os.path.join(HERE, "history_sample.json")
+CONFIG_SAMPLE = os.path.join(HERE, "config_sample.json")   # resposta crua dos grupos (debug)
+WRITE_LOG = os.path.join(HERE, "config_writes.log")         # auditoria de gravacoes
+
+# Configuracao do inversor
+ALLOW_UNBOUNDED = "--allow-unbounded" in sys.argv
+SESSION_TOKEN = secrets.token_urlsafe(24)   # exigido em todo POST (anti-CSRF)
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
+MAX_BODY = 4096
 
 # Chaves que o proprio app usa no grafico: geracao e consumo (saida AC p/ cargas)
 KEY_GEN = "generationPower"        # kW
@@ -415,6 +428,167 @@ def history_for(day_str):
 
 
 # --------------------------------------------------------------------------
+# configuracao do inversor
+# --------------------------------------------------------------------------
+_config_cache = {"attrs": {}}   # key -> atributo normalizado (whitelist de gravacao)
+_write_lock = threading.Lock()
+
+# "40~58.4", "40 - 58.4", "40.0-58.4", "10 to 120", "-10～50"
+_RANGE_RE = re.compile(
+    r"(-?\d+(?:[.,]\d+)?)\s*(?:~|～|–|—|to|até|至|-)\s*(-?\d+(?:[.,]\d+)?)", re.I)
+
+
+def parse_range(hint):
+    if not hint:
+        return None
+    m = _RANGE_RE.search(str(hint))
+    if not m:
+        return None
+    a, b = (float(x.replace(",", ".")) for x in m.groups())
+    return [min(a, b), max(a, b)]
+
+
+def _norm_attr(a, state_fields):
+    key = a.get("key")
+    opts = []
+    for e in a.get("enumValueDisplays") or []:
+        if isinstance(e, dict) and e.get("value") is not None:
+            text = e.get("text")
+            opts.append({"value": e["value"], "text": str(text if text is not None else e["value"])})
+    sf = state_fields.get(key) if isinstance(state_fields.get(key), dict) else {}
+    rng = parse_range(a.get("hint"))
+    vt = a.get("valueType")
+    if opts:
+        kind = "enum"
+    elif vt == 1:
+        kind = "number"
+    else:
+        kind = "other"
+    why = None
+    if kind == "number" and rng is None and not ALLOW_UNBOUNDED:
+        why = "faixa permitida desconhecida (o servidor não informou limites)"
+    elif kind == "other":
+        why = "tipo de valor não suportado nesta versão"
+    return {
+        "key": key,
+        "name": a.get("name") or sf.get("nameDisplay") or key,
+        "unit": a.get("unit") or sf.get("unit") or "",
+        "hint": a.get("hint") or "",
+        "valueType": vt,
+        "operationMode": a.get("operationMode"),
+        "kind": kind,
+        "options": opts,
+        "range": rng,
+        "current": sf.get("value"),
+        "currentDisplay": a.get("valueDisplay") or sf.get("valueDisplay"),
+        "writable": why is None,
+        "why": why,
+    }
+
+
+def load_config():
+    """Lista os parametros configuraveis (o mesmo que a tela do app oficial)."""
+    _, dev_id = ensure_device()
+    j = api_get(f"/device/query/attribute/group?deviceId={dev_id}&category=3")
+    try:
+        with open(CONFIG_SAMPLE, "w", encoding="utf-8") as f:
+            json.dump(j, f, indent=1, ensure_ascii=False)
+    except Exception:
+        pass
+    if j.get("code") not in (0, 200):
+        return {"error": j.get("localMessage") or j.get("message") or "erro ao listar configurações"}
+    data = j.get("data")
+    raw_groups = data.get("attributesGroups") if isinstance(data, dict) else data
+    try:
+        st = api_get(f"/remote/device/state/latest?deviceId={dev_id}")
+        fields = (st.get("data") or {}).get("fields") or {}
+    except Exception:
+        fields = {}
+
+    groups, attrs = [], {}
+    for g in raw_groups or []:
+        if not isinstance(g, dict) or g.get("isHidden"):
+            continue
+        items = []
+        for a in g.get("attributes") or []:
+            if not isinstance(a, dict) or a.get("isHidden") or not a.get("key"):
+                continue
+            na = _norm_attr(a, fields)
+            items.append(na)
+            attrs[na["key"]] = na
+        if items:
+            groups.append({"name": g.get("name") or g.get("key") or "Parâmetros", "attributes": items})
+    _config_cache["attrs"] = attrs
+    return {"groups": groups, "allowUnbounded": ALLOW_UNBOUNDED}
+
+
+def validate_write(key, raw):
+    """Regras de seguranca. Devolve o valor a enviar ou levanta ValueError."""
+    a = _config_cache["attrs"].get(key)
+    if a is None:
+        raise ValueError("parâmetro fora da lista de configurações deste inversor")
+    if not a["writable"]:
+        raise ValueError("edição bloqueada: " + (a["why"] or "sem permissão"))
+    if a["kind"] == "enum":
+        for o in a["options"]:
+            if str(o["value"]) == str(raw):
+                return o["value"]
+        raise ValueError("opção inválida para este parâmetro")
+    if a["kind"] == "number":
+        try:
+            v = float(str(raw).replace(",", "."))
+        except ValueError:
+            raise ValueError("valor numérico inválido")
+        if not math.isfinite(v):
+            raise ValueError("valor numérico inválido")
+        rng = a["range"]
+        if rng and not (rng[0] <= v <= rng[1]):
+            raise ValueError(f"fora da faixa permitida ({rng[0]:g} a {rng[1]:g} {a['unit']})".strip())
+        return int(v) if v.is_integer() else v
+    raise ValueError("tipo de valor não suportado")
+
+
+def _audit(entry):
+    try:
+        with open(WRITE_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception as e:
+        print(f"(aviso: nao consegui gravar o log de auditoria: {e})")
+
+
+def write_config(key, raw):
+    if not _config_cache["attrs"]:
+        load_config()
+    value = validate_write(key, raw)
+    _, dev_id = ensure_device()
+    a = _config_cache["attrs"][key]
+    with _write_lock:  # uma gravacao por vez
+        j = api_post(f"/remote/device/config/write?deviceId={dev_id}",
+                     {"id": dev_id, "key": key, "value": value})
+    ok = j.get("code") in (0, 200)
+    msg = j.get("localMessage") or j.get("message") or ""
+    _audit({"time": datetime.now(TZ).isoformat(timespec="seconds"), "key": key,
+            "name": a["name"], "old": a.get("current"), "oldDisplay": a.get("currentDisplay"),
+            "new": value, "ok": ok, "code": j.get("code"), "message": msg})
+    print(f"[config] {key}: {a.get('currentDisplay')} -> {value}  {'OK' if ok else 'FALHOU'} {msg}")
+    if ok:  # proxima auditoria registra o "antes" correto
+        a["current"] = value
+        a["currentDisplay"] = None if a["kind"] == "enum" else value
+    return {"ok": ok, "message": msg, "value": value, "data": j.get("data")}
+
+
+def read_config(key):
+    if not _config_cache["attrs"]:
+        load_config()
+    if key not in _config_cache["attrs"]:
+        raise ValueError("parâmetro fora da lista de configurações deste inversor")
+    _, dev_id = ensure_device()
+    j = api_post(f"/remote/device/config/read?deviceId={dev_id}", {"id": dev_id, "key": key})
+    ok = j.get("code") in (0, 200)
+    return {"ok": ok, "message": j.get("localMessage") or j.get("message") or "", "data": j.get("data")}
+
+
+# --------------------------------------------------------------------------
 # pagina
 # --------------------------------------------------------------------------
 HTML = r"""<!doctype html><html lang=pt><head><meta charset=utf-8>
@@ -474,11 +648,48 @@ th:first-child,td:first-child{text-align:left}
 .row{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);margin-top:3px}
 .row b{color:var(--ink);font-weight:600}
 .err{border-color:var(--crit)}
+.tabs{display:flex;gap:4px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--ring)}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;
+ padding:10px 12px;color:var(--ink2)}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
+.tabs button:hover{background:var(--chip)}
+.warn{border-color:var(--crit);font-size:13px;line-height:1.5}
+.cfgrow{padding:12px 0;border-top:1px solid var(--grid)}
+.cfgrow:first-of-type{border-top:0}
+.cfghead{display:flex;gap:12px;align-items:flex-start}
+.cfghead .who{flex:1;min-width:0}
+.cfghead .who b{display:block;font-weight:600}
+.cfghead .cur{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cfgmeta{font-size:12px;color:var(--ink2);margin-top:2px}
+.cfgbtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.cfgedit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.cfgedit select,.cfgedit input{font:inherit;color:var(--ink);background:var(--surface);
+ border:1px solid var(--ring);border-radius:8px;padding:6px 8px;min-width:140px}
+.blocked{font-size:12px;color:var(--ink2);margin-top:4px}
+.st{font-size:13px;margin-top:8px}
+.st.ok::before{content:"✓ ";color:var(--good);font-weight:700}
+.st.bad::before{content:"✕ ";color:var(--crit);font-weight:700}
+.st.info::before{content:"ℹ ";color:var(--ink2)}
+button.primary{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+button.primary:hover{opacity:.9;background:var(--ink)}
+button.danger{background:var(--crit);color:#fff;border-color:var(--crit)}
+button:disabled{opacity:.45;cursor:not-allowed}
+dialog{border:1px solid var(--ring);border-radius:14px;background:var(--surface);color:var(--ink);
+ max-width:440px;width:calc(100% - 32px);padding:20px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog h3{margin:0 0 12px;font-size:16px}
+dialog .chg{font-size:15px;margin:8px 0 14px;font-variant-numeric:tabular-nums}
+dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 @media (max-width:560px){.tiles{grid-template-columns:1fr 1fr}.hero .v{font-size:26px}}
 </style></head><body>
 <header><span class=dot id=dot></span><b id=name>Amphere</b><span class=chip id=state>--</span></header>
+<nav class=tabs role=tablist>
+ <button role=tab id=tbPanel aria-selected=true aria-controls=tabPanel>Painel</button>
+ <button role=tab id=tbConfig aria-selected=false aria-controls=tabConfig>Configuração</button>
+</nav>
 <div class=wrap>
 <div class="card err" id=err style=display:none></div>
+<section id=tabPanel role=tabpanel>
 
 <div class="card hero">
  <div><small>Geração agora</small><div class=v id=genNow>--</div></div>
@@ -532,8 +743,36 @@ th:first-child,td:first-child{text-align:left}
   <div class=row>Frequência<b id=of>--</b></div></div>
 </div>
 <div class=card><h2>Detalhes</h2><div id=det></div></div>
+</section>
+
+<section id=tabConfig role=tabpanel hidden>
+ <div class="card warn">
+  <b>⚠ Atenção — estas alterações são gravadas no inversor.</b><br>
+  Valores errados de tensão ou corrente de bateria podem danificar baterias e equipamentos.
+  Altere apenas o que você conhece. Toda gravação pede confirmação e fica registrada em
+  <code>client/config_writes.log</code>.
+  <div id=cfgUnbounded style=display:none><br><b>Modo --allow-unbounded ativo:</b> valores numéricos
+  sem faixa conhecida estão liberados. Confira o manual do inversor antes de gravar.</div>
+ </div>
+ <div class=controls>
+  <button id=cfgLoad class=primary>Carregar configurações</button>
+  <span class=muted id=cfgStatus></span>
+ </div>
+ <div id=cfgGroups></div>
+</section>
 <p><small id=upd></small></p>
 </div>
+
+<dialog id=dlg aria-labelledby=dlgTitle>
+ <h3 id=dlgTitle>Confirmar alteração</h3>
+ <div id=dlgName></div>
+ <div class=chg id=dlgChange></div>
+ <div class=muted id=dlgNote style="font-size:13px"></div>
+ <div class=acts>
+  <button id=dlgCancel>Cancelar</button>
+  <button id=dlgOk class=danger>Gravar no inversor</button>
+ </div>
+</dialog>
 
 <script>
 const TZ='America/Sao_Paulo';
@@ -684,6 +923,147 @@ $('day').onchange=e=>{if(e.target.value){cur=e.target.value>todayStr()?todayStr(
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>hist&&drawChart(hist),150);});
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>hist&&renderHist());
 
+/* ---------------- configuracao ---------------- */
+const SESSION='__SESSION_TOKEN__';
+let cfg=null;
+async function post(url,body){
+ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Amphere-Token':SESSION},
+  body:JSON.stringify(body)});
+ return r.json();
+}
+function mk(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+const fmtNum=v=>Number(v).toLocaleString('pt-BR',{maximumFractionDigits:3});
+const withUnit=(v,u)=>v==null||v===''?'--':(u?v+' '+u:''+v);
+function optText(a,v){const o=a.options.find(o=>String(o.value)===String(v));return o?o.text:null;}
+function curText(a){
+ if(a.kind==='enum'&&a.current!=null){const t=optText(a,a.current);if(t)return t;}
+ return withUnit(a.currentDisplay??a.current,a.unit);
+}
+function setSt(st,kind,text){st.hidden=false;st.className='st '+kind;st.textContent=text;}
+
+async function loadConfig(){
+ $('cfgStatus').textContent='Carregando…';$('cfgLoad').disabled=true;
+ try{cfg=await (await fetch('/config')).json();}catch(e){cfg={error:String(e)};}
+ $('cfgLoad').disabled=false;$('cfgLoad').textContent='Recarregar';renderConfig();
+}
+function renderConfig(){
+ const box=$('cfgGroups');box.replaceChildren();
+ if(cfg.error){$('cfgStatus').textContent='⚠ '+cfg.error;return;}
+ $('cfgUnbounded').style.display=cfg.allowUnbounded?'':'none';
+ let n=0,w=0;
+ for(const g of cfg.groups||[]){
+  const card=mk('div','card');card.append(mk('h2',null,g.name));
+  for(const a of g.attributes){n++;if(a.writable)w++;card.append(cfgRow(a));}
+  box.append(card);
+ }
+ $('cfgStatus').textContent=n?`${n} parâmetros · ${w} editáveis`:'O servidor não retornou parâmetros configuráveis.';
+}
+function cfgRow(a){
+ const row=mk('div','cfgrow'),head=mk('div','cfghead'),who=mk('div','who');
+ who.append(mk('b',null,a.name));
+ const meta=[];
+ if(a.kind==='number'&&a.range)meta.push(`faixa ${fmtNum(a.range[0])} a ${fmtNum(a.range[1])}${a.unit?' '+a.unit:''}`);
+ else if(a.hint)meta.push(a.hint);
+ meta.push(a.key);
+ who.append(mk('div','cfgmeta',meta.join(' · ')));
+ const cur=mk('div','cur',curText(a)),btns=mk('div','cfgbtns');
+ const bEdit=mk('button',null,'Alterar'),bRead=mk('button',null,'Ler do inversor');
+ bEdit.disabled=!a.writable;btns.append(bEdit,bRead);
+ head.append(who,cur,btns);row.append(head);
+ if(!a.writable)row.append(mk('div','blocked','Edição bloqueada: '+a.why));
+ const editor=mk('div','cfgedit'),st=mk('div','st');editor.hidden=true;st.hidden=true;
+ row.append(editor,st);
+ bRead.onclick=()=>readBack(a,st,cur,bRead);
+ bEdit.onclick=()=>{if(editor.hidden)openEditor(a,editor,st,cur);else editor.hidden=true;};
+ return row;
+}
+function openEditor(a,editor,st,cur){
+ editor.replaceChildren();editor.hidden=false;st.hidden=true;
+ let input;
+ if(a.kind==='enum'){
+  input=document.createElement('select');
+  for(const o of a.options){const op=document.createElement('option');op.value=String(o.value);op.textContent=o.text;
+   if(String(o.value)===String(a.current))op.selected=true;input.append(op);}
+ }else{
+  input=document.createElement('input');input.type='number';input.step='any';input.inputMode='decimal';
+  if(a.range){input.min=a.range[0];input.max=a.range[1];}
+  if(a.current!=null&&!isNaN(Number(a.current)))input.value=a.current;
+ }
+ input.setAttribute('aria-label','Novo valor de '+a.name);
+ const bOk=mk('button','primary','Revisar'),bNo=mk('button',null,'Cancelar');
+ editor.append(input,mk('span','muted',a.unit||''),bOk,bNo);input.focus();
+ bNo.onclick=()=>{editor.hidden=true;};
+ bOk.onclick=()=>{
+  let val=input.value,shown;
+  if(a.kind==='enum'){shown=input.options[input.selectedIndex].textContent;}
+  else{
+   const v=Number(String(val).replace(',','.'));
+   if(val===''||!isFinite(v)){setSt(st,'bad','Digite um número.');return;}
+   if(a.range&&(v<a.range[0]||v>a.range[1])){
+    setSt(st,'bad',`Fora da faixa permitida (${fmtNum(a.range[0])} a ${fmtNum(a.range[1])} ${a.unit}).`);return;}
+   val=v;shown=withUnit(fmtNum(v),a.unit);
+  }
+  if(String(val)===String(a.current)){setSt(st,'info','Esse já é o valor atual.');return;}
+  confirmWrite(a,val,shown,editor,st,cur);
+ };
+}
+function confirmWrite(a,val,shown,editor,st,cur){
+ const d=$('dlg');
+ $('dlgName').textContent=a.name;
+ $('dlgChange').replaceChildren(mk('span',null,curText(a)),mk('span','muted',' → '),mk('b',null,shown));
+ $('dlgNote').textContent='O comando vai para o inversor pela nuvem da Siseli. Confira o valor antes de confirmar.';
+ $('dlgOk').disabled=false;
+ $('dlgCancel').onclick=()=>d.close();
+ $('dlgOk').onclick=async()=>{
+  $('dlgOk').disabled=true;d.close();
+  setSt(st,'info','Gravando…');
+  let r;try{r=await post('/config/write',{key:a.key,value:val});}catch(e){r={ok:false,message:String(e)};}
+  if(!r.ok){setSt(st,'bad','Não gravado: '+(r.message||'erro desconhecido'));return;}
+  editor.hidden=true;
+  a.current=val;a.currentDisplay=a.kind==='enum'?null:val;cur.textContent=shown;
+  setSt(st,'ok','Comando aceito'+(r.message?' ('+r.message+')':'')+'. Conferindo no inversor…');
+  setTimeout(()=>readBack(a,st,cur,null,val),4000);
+ };
+ d.showModal();
+}
+function extractRead(d,key){
+ if(d==null)return null;
+ if(typeof d!=='object')return String(d);
+ const f=d[key]??(d.fields?d.fields[key]:undefined);
+ if(f!=null&&typeof f==='object')return f.valueDisplay??f.value??null;
+ if(f!=null)return f;
+ return d.valueDisplay??d.value??null;
+}
+async function readBack(a,st,cur,btn,expected){
+ const after=expected!==undefined;
+ if(btn)btn.disabled=true;
+ if(!after)setSt(st,'info','Lendo do inversor…');
+ let r;try{r=await post('/config/read',{key:a.key});}catch(e){r={ok:false,message:String(e)};}
+ if(btn)btn.disabled=false;
+ if(!r.ok){setSt(st,'bad','Leitura falhou: '+(r.message||'erro'));return;}
+ const v=extractRead(r.data,a.key);
+ if(v==null){setSt(st,'info','O inversor respondeu, mas sem um valor reconhecível'+(r.message?' ('+r.message+')':'')+'.');return;}
+ const shown=a.kind==='enum'?(optText(a,v)??String(v)):withUnit(v,a.unit);
+ cur.textContent=shown;
+ if(!after){setSt(st,'ok','Valor no inversor: '+shown);return;}
+ const same=String(v)===String(expected)||(a.kind==='enum'&&String(v)===optText(a,expected))||
+  (v!==''&&!isNaN(Number(v))&&Math.abs(Number(v)-Number(expected))<1e-6);
+ if(same)setSt(st,'ok','Confirmado no inversor: '+shown);
+ else setSt(st,'bad','O inversor ainda mostra '+shown+'. Pode levar alguns segundos — use "Ler do inversor" para conferir.');
+}
+$('cfgLoad').onclick=loadConfig;
+
+/* ---------------- abas ---------------- */
+function selectTab(which){
+ const p=which==='panel';
+ $('tabPanel').hidden=!p;$('tabConfig').hidden=p;
+ $('tbPanel').setAttribute('aria-selected',String(p));$('tbConfig').setAttribute('aria-selected',String(!p));
+ if(!p&&!cfg)loadConfig();
+ if(p&&hist)drawChart(hist);
+}
+$('tbPanel').onclick=()=>selectTab('panel');
+$('tbConfig').onclick=()=>selectTab('config');
+
 tick();setInterval(tick,15000);
 loadHist();setInterval(()=>{if(cur===todayStr())loadHist();},5*60000);
 </script></body></html>"""
@@ -701,13 +1081,60 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, payload):
-        self._send(200, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
+    def _json(self, payload, code=200):
+        self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _host_ok(self):
+        # bloqueia DNS rebinding: so aceita o proprio host local
+        return self.headers.get("Host", "") in ALLOWED_HOSTS
+
+    def do_POST(self):
+        """Somente leitura/gravacao de configuracao. Protegido contra CSRF."""
+        url = urlparse(self.path)
+        origin = self.headers.get("Origin")
+        if (not self._host_ok() or (origin is not None and origin not in ALLOWED_ORIGINS)
+                or not hmac.compare_digest(self.headers.get("X-Amphere-Token", ""), SESSION_TOKEN)
+                or not self.headers.get("Content-Type", "").startswith("application/json")):
+            self._json({"ok": False, "message": "requisição recusada"}, 403)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > MAX_BODY:
+            self._json({"ok": False, "message": "corpo inválido"}, 400)
+            return
+        try:
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            key = body.get("key")
+            if not isinstance(key, str) or not key:
+                raise ValueError("parâmetro ausente")
+            if url.path == "/config/write":
+                if "value" not in body or isinstance(body["value"], (dict, list)):
+                    raise ValueError("valor ausente")
+                self._json(write_config(key, body["value"]))
+            elif url.path == "/config/read":
+                self._json(read_config(key))
+            else:
+                self._json({"ok": False, "message": "rota desconhecida"}, 404)
+        except ValueError as e:
+            self._json({"ok": False, "message": str(e)})
+        except Exception as e:
+            self._json({"ok": False, "message": f"erro: {e}"})
 
     def do_GET(self):
+        if not self._host_ok():
+            self._send(403, b"forbidden", "text/plain")
+            return
         url = urlparse(self.path)
         if url.path in ("/", "/index.html"):
-            self._send(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
+            page = HTML.replace("__SESSION_TOKEN__", SESSION_TOKEN)
+            self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+        elif url.path == "/config":
+            try:
+                self._json(load_config())
+            except Exception as e:
+                self._json({"error": str(e)})
         elif url.path == "/data":
             try:
                 self._json(dashboard_data())
@@ -738,6 +1165,8 @@ def main():
     else:
         prompt_login()
 
+    if ALLOW_UNBOUNDED:
+        print("\n!! --allow-unbounded: valores numericos SEM faixa conhecida podem ser gravados.")
     url = f"http://{HOST}:{PORT}"
     print("\n" + "=" * 48)
     print(f"  Abra no navegador:  {url}")

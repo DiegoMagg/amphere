@@ -12,8 +12,12 @@
 - [x] Cliente de nuvem (Dart) em `app/lib/api.dart` com re-login automático.
 - [x] App Android leve (`app/`): login + painel com geração agora/hoje/total, solar, bateria, rede, carga.
 - [ ] Gerar o APK (`flutter build apk`) e testar no aparelho.
-- [ ] Gráficos de histórico (`/deviceState/attribute/keys/history`), alarmes (`/alarm/query/list`).
-- [ ] (Opcional) escrita: config do inversor (`/remote/device/config/write`), restart do dongle.
+- [x] Painel web (Python, `client/webtest.py`): gráfico geração × consumo por dia.
+- [x] Configuração do inversor no painel web (branch `inverter-config`): lista de parâmetros do servidor,
+      validação de opções/faixas, confirmação, leitura de volta e log de auditoria.
+- [ ] Validar a configuração com o inversor real (formato do `value` aceito e das faixas em `hint`).
+- [ ] Alarmes (`/alarm/query/list`).
+- [ ] Levar histórico e configuração para o app Flutter.
 
 ## Fase 2 — Acesso local (SOON / em breve)
 > Independe da nuvem e da internet, mas dá bem mais trabalho. Fica para depois do v1.

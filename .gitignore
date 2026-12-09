@@ -1,8 +1,10 @@
 # Segredos locais (refreshToken = equivale a login por ~30 dias)
 client/.amphere_token.json
 *.token.json
-# resposta crua do historico (debug)
+# respostas cruas (debug) e auditoria local de gravacoes
 client/history_sample.json
+client/config_sample.json
+client/config_writes.log
 
 # Python
 __pycache__/

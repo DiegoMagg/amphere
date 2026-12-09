@@ -71,6 +71,21 @@ Escrita / controle:
 - `/remote/dtu/restart?dtuId=`
 - `/station/update`, `/user/update/...`
 
+### Configuração do inversor (confirmado no código do app, telas page_setup_inverter/page_setup_attribute)
+- Listar parâmetros configuráveis: `GET /device/query/attribute/group?deviceId=<id>&category=3`
+  → `data.attributesGroups[]` = `{key, name, iconResid, isHidden, attributes[]}`; cada atributo:
+  `{key, name, unit, hint, operationMode, valueType (1=numérico, 2=enumeração), valueDisplay,
+  isHidden, enumValueDisplays: [{value, text}]}`.
+- Ler um parâmetro ao vivo: `POST /remote/device/config/read?deviceId=<id>` body `{"id": <id>, "key": <key>}`.
+- Gravar: `POST /remote/device/config/write?deviceId=<id>` body `{"id": <id>, "key": <key>, "value": <valor>}`.
+- O app embute tabelas de limites só para os protocolos AM3140643/VY3143888/VY3140960 (chaveadas por
+  "tensãoBateria-potência", ex. "24-3500"); para o AM7859853 (ECO-LV) depende do que o servidor envia.
+- Outros: `POST /remote/dtu/restart?dtuId=<dtuId>` (corpo vazio), `POST /remote/device/passthrough?deviceId=`.
+
+### Histórico (gráfico do app)
+`POST /deviceState/attribute/keys/history` body
+`{"page":1,"count":1500,"deviceId":..., "fromTime":"2026-12-09T00:00:00-03:00", "toTime":..., "orderByTimeAsc":true, "keys":["generationPower","acOutputActivePower"]}`.
+
 ### Campos de dados (device/station)
 `producingPower, dailyProducedQuantity, totalProducedQuantity, monthlyProducedQuantity,`
 `yearlyProducedQuantity, dailyProducedTime, ratedPower, installedCapacity, energyIncomePrice,`
