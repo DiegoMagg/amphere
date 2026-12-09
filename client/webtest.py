@@ -577,15 +577,50 @@ def write_config(key, raw):
     return {"ok": ok, "message": msg, "value": value, "data": j.get("data")}
 
 
+_read_sem = threading.BoundedSemaphore(3)  # no maximo 3 leituras simultaneas no dongle
+
+
+def extract_read(d, key):
+    """Valor lido do inversor -> (valor_bruto, texto). Aceita os formatos provaveis."""
+    if d is None:
+        return None, None
+    if isinstance(d, list):
+        for it in d:
+            if isinstance(it, dict) and it.get("key") == key:
+                return extract_read(it, key)
+        return None, None
+    if not isinstance(d, dict):
+        return d, str(d)
+    f = d.get(key)
+    if f is None and isinstance(d.get("fields"), dict):
+        f = d["fields"].get(key)
+    if isinstance(f, dict):
+        d = f
+    elif f is not None:
+        return f, str(f)
+    raw = d.get("value")
+    disp = d.get("valueDisplay")
+    if raw is None and disp is None:
+        return None, None
+    return (raw if raw is not None else disp), (disp if disp is not None else str(raw))
+
+
 def read_config(key):
     if not _config_cache["attrs"]:
         load_config()
-    if key not in _config_cache["attrs"]:
+    a = _config_cache["attrs"].get(key)
+    if a is None:
         raise ValueError("parâmetro fora da lista de configurações deste inversor")
     _, dev_id = ensure_device()
-    j = api_post(f"/remote/device/config/read?deviceId={dev_id}", {"id": dev_id, "key": key})
+    with _read_sem:
+        j = api_post(f"/remote/device/config/read?deviceId={dev_id}", {"id": dev_id, "key": key})
     ok = j.get("code") in (0, 200)
-    return {"ok": ok, "message": j.get("localMessage") or j.get("message") or "", "data": j.get("data")}
+    raw, disp = extract_read(j.get("data"), key) if ok else (None, None)
+    if raw is not None:  # passa a valer como "antes" na auditoria
+        a["current"] = raw
+        a["currentDisplay"] = disp
+    return {"ok": ok, "message": j.get("localMessage") or j.get("message") or "",
+            "value": raw, "display": disp}
 
 
 # --------------------------------------------------------------------------
@@ -659,9 +694,9 @@ th:first-child,td:first-child{text-align:left}
 .cfghead{display:flex;gap:12px;align-items:flex-start}
 .cfghead .who{flex:1;min-width:0}
 .cfghead .who b{display:block;font-weight:600}
+.cfghead .val{text-align:right}
 .cfghead .cur{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 .cfgmeta{font-size:12px;color:var(--ink2);margin-top:2px}
-.cfgbtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .cfgedit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .cfgedit select,.cfgedit input{font:inherit;color:var(--ink);background:var(--surface);
  border:1px solid var(--ring);border-radius:8px;padding:6px 8px;min-width:140px}
@@ -755,7 +790,7 @@ dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
   sem faixa conhecida estão liberados. Confira o manual do inversor antes de gravar.</div>
  </div>
  <div class=controls>
-  <button id=cfgLoad class=primary>Carregar configurações</button>
+  <button id=cfgLoad class=primary>Recarregar do inversor</button>
   <span class=muted id=cfgStatus></span>
  </div>
  <div id=cfgGroups></div>
@@ -941,10 +976,28 @@ function curText(a){
 }
 function setSt(st,kind,text){st.hidden=false;st.className='st '+kind;st.textContent=text;}
 
+let cfgGen=0;  /* recarregar cancela a leitura anterior */
 async function loadConfig(){
- $('cfgStatus').textContent='Carregando…';$('cfgLoad').disabled=true;
+ const gen=++cfgGen;
+ $('cfgStatus').textContent='Carregando lista de parâmetros…';$('cfgLoad').disabled=true;
  try{cfg=await (await fetch('/config')).json();}catch(e){cfg={error:String(e)};}
- $('cfgLoad').disabled=false;$('cfgLoad').textContent='Recarregar';renderConfig();
+ if(gen!==cfgGen)return;
+ renderConfig();
+ if(!cfg.error)await readAll(gen);
+ if(gen===cfgGen)$('cfgLoad').disabled=false;
+}
+/* le todos os parametros do inversor, 3 por vez (o servidor tambem limita) */
+async function readAll(gen){
+ const all=(cfg.groups||[]).flatMap(g=>g.attributes);
+ let next=0,done=0,live=0;
+ const prog=()=>{$('cfgStatus').textContent=done<all.length
+  ?`Lendo do inversor: ${done}/${all.length}`
+  :`${live} de ${all.length} parâmetros lidos do inversor`+(live<all.length?` · ${all.length-live} mostrando o valor da nuvem`:'');};
+ prog();
+ async function worker(){
+  while(next<all.length&&gen===cfgGen){const a=all[next++];if(await readOne(a))live++;done++;if(gen===cfgGen)prog();}
+ }
+ await Promise.all([worker(),worker(),worker()]);
 }
 function renderConfig(){
  const box=$('cfgGroups');box.replaceChildren();
@@ -966,16 +1019,39 @@ function cfgRow(a){
  else if(a.hint)meta.push(a.hint);
  meta.push(a.key);
  who.append(mk('div','cfgmeta',meta.join(' · ')));
- const cur=mk('div','cur',curText(a)),btns=mk('div','cfgbtns');
- const bEdit=mk('button',null,'Alterar'),bRead=mk('button',null,'Ler do inversor');
- bEdit.disabled=!a.writable;btns.append(bEdit,bRead);
- head.append(who,cur,btns);row.append(head);
+ const val=mk('div','val'),cur=mk('div','cur',curText(a)),src=mk('div','cfgmeta','aguardando leitura…');
+ val.append(cur,src);
+ const bEdit=mk('button',null,'Alterar');
+ bEdit.disabled=true;  /* libera depois da leitura do inversor */
+ head.append(who,val,bEdit);row.append(head);
  if(!a.writable)row.append(mk('div','blocked','Edição bloqueada: '+a.why));
  const editor=mk('div','cfgedit'),st=mk('div','st');editor.hidden=true;st.hidden=true;
  row.append(editor,st);
- bRead.onclick=()=>readBack(a,st,cur,bRead);
+ a.ui={cur,src,bEdit,st,editor};
  bEdit.onclick=()=>{if(editor.hidden)openEditor(a,editor,st,cur);else editor.hidden=true;};
  return row;
+}
+async function readOne(a,expected){
+ const u=a.ui,after=expected!==undefined;
+ if(!after)u.src.textContent='lendo do inversor…';
+ let r;try{r=await post('/config/read',{key:a.key});}catch(e){r={ok:false,message:String(e)};}
+ const v=r.ok?r.value:null;
+ u.bEdit.disabled=!a.writable;
+ if(v==null){
+  if(after)setSt(u.st,'bad','Não foi possível conferir no inversor'+(r.message?': '+r.message:'')+'. Use "Recarregar do inversor".');
+  else{u.src.textContent='valor da nuvem · leitura ao vivo falhou';u.src.title=r.message||'';}
+  return false;
+ }
+ a.current=v;a.currentDisplay=r.display;
+ u.cur.textContent=curText(a);u.src.title='';
+ u.src.textContent='ao vivo · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+ if(after){
+  const same=String(v)===String(expected)||(a.kind==='enum'&&String(v)===optText(a,expected))||
+   (v!==''&&!isNaN(Number(v))&&!isNaN(Number(expected))&&Math.abs(Number(v)-Number(expected))<1e-6);
+  if(same)setSt(u.st,'ok','Confirmado no inversor: '+curText(a));
+  else setSt(u.st,'bad','O inversor ainda mostra '+curText(a)+'. Pode levar alguns segundos — use "Recarregar do inversor".');
+ }
+ return true;
 }
 function openEditor(a,editor,st,cur){
  editor.replaceChildren();editor.hidden=false;st.hidden=true;
@@ -1022,34 +1098,9 @@ function confirmWrite(a,val,shown,editor,st,cur){
   editor.hidden=true;
   a.current=val;a.currentDisplay=a.kind==='enum'?null:val;cur.textContent=shown;
   setSt(st,'ok','Comando aceito'+(r.message?' ('+r.message+')':'')+'. Conferindo no inversor…');
-  setTimeout(()=>readBack(a,st,cur,null,val),4000);
+  setTimeout(()=>readOne(a,val),4000);
  };
  d.showModal();
-}
-function extractRead(d,key){
- if(d==null)return null;
- if(typeof d!=='object')return String(d);
- const f=d[key]??(d.fields?d.fields[key]:undefined);
- if(f!=null&&typeof f==='object')return f.valueDisplay??f.value??null;
- if(f!=null)return f;
- return d.valueDisplay??d.value??null;
-}
-async function readBack(a,st,cur,btn,expected){
- const after=expected!==undefined;
- if(btn)btn.disabled=true;
- if(!after)setSt(st,'info','Lendo do inversor…');
- let r;try{r=await post('/config/read',{key:a.key});}catch(e){r={ok:false,message:String(e)};}
- if(btn)btn.disabled=false;
- if(!r.ok){setSt(st,'bad','Leitura falhou: '+(r.message||'erro'));return;}
- const v=extractRead(r.data,a.key);
- if(v==null){setSt(st,'info','O inversor respondeu, mas sem um valor reconhecível'+(r.message?' ('+r.message+')':'')+'.');return;}
- const shown=a.kind==='enum'?(optText(a,v)??String(v)):withUnit(v,a.unit);
- cur.textContent=shown;
- if(!after){setSt(st,'ok','Valor no inversor: '+shown);return;}
- const same=String(v)===String(expected)||(a.kind==='enum'&&String(v)===optText(a,expected))||
-  (v!==''&&!isNaN(Number(v))&&Math.abs(Number(v)-Number(expected))<1e-6);
- if(same)setSt(st,'ok','Confirmado no inversor: '+shown);
- else setSt(st,'bad','O inversor ainda mostra '+shown+'. Pode levar alguns segundos — use "Ler do inversor" para conferir.');
 }
 $('cfgLoad').onclick=loadConfig;
 
