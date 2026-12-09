@@ -1,0 +1,32 @@
+# Roadmap — interface simples p/ inversor ECO-LV 3.6KW + dongle Solar Plug-RWB1
+
+## Decisões
+- **Alvo:** app Android leve.
+- **Fonte de dados (v1):** API da nuvem Siseli (`https://solar.siseli.com/apis`, header `IOT-Token`).
+- **Local (BLE/UDP):** adiado — ver abaixo.
+
+## Fase 1 — Nuvem (em andamento)
+- [x] Engenharia reversa do app (Flutter/blutter) → protocolo documentado em `analysis/PROTOCOLO.md`.
+- [x] Algoritmo de assinatura `IOT-Open-Sign` confirmado: **md5(hmac_sha256)** (`client/siseli_probe.py`).
+- [x] **API validada com conta real**: login + station/list + device/list + state/latest (GET).
+- [x] Cliente de nuvem (Dart) em `app/lib/api.dart` com re-login automático.
+- [x] App Android leve (`app/`): login + painel com geração agora/hoje/total, solar, bateria, rede, carga.
+- [ ] Gerar o APK (`flutter build apk`) e testar no aparelho.
+- [ ] Gráficos de histórico (`/deviceState/attribute/keys/history`), alarmes (`/alarm/query/list`).
+- [ ] (Opcional) escrita: config do inversor (`/remote/device/config/write`), restart do dongle.
+
+## Fase 2 — Acesso local (SOON / em breve)
+> Independe da nuvem e da internet, mas dá bem mais trabalho. Fica para depois do v1.
+
+Pendências para habilitar o modo local:
+- [ ] Extrair a chave AES-128-CBC e o IV (derivados da "SoftAP key" do dongle) — em `aes_helper.dart`.
+- [ ] Mapear o framing dos quadros: `CmdNo`, `CID` (ex.: CID30004), CRC (`crclib`).
+- [ ] BLE: UUIDs `0000fee7/fed5/fed6-…`, descriptor `2902` — ordem de handshake em `ble_helper.dart`.
+- [ ] UDP: descoberta e comandos no dongle `10.10.100.254` (`udp_helper.dart`).
+- [ ] Baixar uma vez o mapa de registradores Modbus do inversor via `/near/dtu/gatherProtocol?protocolNo=`
+      (o mapa vive no servidor, não no app).
+- [ ] Alternativa: falar Modbus RTU direto com o inversor ECO-LV, contornando o dongle.
+
+## Hardware
+- Dongle: **Solar Plug-RWB1-04**, ID `603115386` (provável `dtuId`), QR de pareamento `940347505089`.
+- Inversor: **ECO-LV 3.6KW PLUS** (híbrido 24 V, 3600 W, PV 500 V/120 A). Modbus RTU por trás do dongle.

@@ -1,0 +1,32 @@
+Signature-Version: 1.0
+Created-By: 1.0 (Android)
+SHA1-Digest-Manifest: WhhExoYdUqmc3Gabp78ovLAcXxI=
+X-Android-APK-Signed: 2, 3
+
+Name: AndroidManifest.xml
+SHA1-Digest: DhC1GIdpmlcmvvXZ9smq4Y4pNJk=
+
+Name: lib/arm64-v8a/libBaiduMapSDK_base_v7_6_6.so
+SHA1-Digest: T2uaMsV0GH0qGoeFMolqUScEXWQ=
+
+Name: lib/arm64-v8a/libBaiduMapSDK_map_v7_6_6.so
+SHA1-Digest: CtGlRiG+p8Eiu1lUc+4snzLkg0U=
+
+Name: lib/arm64-v8a/libapp.so
+SHA1-Digest: p/5LqTF6K8aavISPmdpJiXNsUyQ=
+
+Name: lib/arm64-v8a/libc++_shared.so
+SHA1-Digest: 8gC7uSS0qo+XR1qwGmBSoSMp0DY=
+
+Name: lib/arm64-v8a/libdatastore_shared_counter.so
+SHA1-Digest: 2QroeYLrBWw5bbYB9vLjZMnYZKg=
+
+Name: lib/arm64-v8a/libflutter.so
+SHA1-Digest: EhQagjM8n0vxR6bHRwaa3U1mGhU=
+
+Name: lib/arm64-v8a/libtiny_magic.so
+SHA1-Digest: kC0oYb1r9yJZZcF+lqbZGeDn8y0=
+
+Name: stamp-cert-sha256
+SHA1-Digest: Bs40BvDZ1xrbgQrPTD2x5w/NfHQ=
+
