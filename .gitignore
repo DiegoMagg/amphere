@@ -1,0 +1,15 @@
+# Segredos locais (refreshToken = equivale a login por ~30 dias)
+client/.amphere_token.json
+*.token.json
+# resposta crua do historico (debug)
+client/history_sample.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Flutter / build
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
