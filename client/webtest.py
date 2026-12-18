@@ -377,7 +377,34 @@ def integrate_kwh(points, max_gap_ms=30 * 60 * 1000):
     return round(total, 3)
 
 
-def history_for(day_str):
+_week_cache = {}  # "AAAA-MM-DD" -> (timestamp, resumo); dias fechados nao mudam
+
+
+def week_summary(end_str=None):
+    """Geracao/consumo (kWh) dos 7 dias terminando em end_str (padrao: hoje)."""
+    from concurrent.futures import ThreadPoolExecutor
+    today = datetime.now(TZ).date()
+    end = min(date.fromisoformat(end_str), today) if end_str else today
+    days = [end - timedelta(days=i) for i in range(6, -1, -1)]
+
+    def one(d):
+        key = d.isoformat()
+        c = _week_cache.get(key)
+        if c and (d < today or time.time() - c[0] < 300):
+            return c[1]
+        h = history_for(key, save_sample=False)
+        r = {"date": key, "genKwh": h.get("genKwh"), "loadKwh": h.get("loadKwh"),
+             "error": h.get("error")}
+        if not h.get("error"):
+            _week_cache[key] = (time.time(), r)
+        return r
+
+    with ThreadPoolExecutor(3) as ex:
+        res = list(ex.map(one, days))
+    return {"days": res, "today": today.isoformat()}
+
+
+def history_for(day_str, save_sample=True):
     day = date.fromisoformat(day_str)
     start = datetime(day.year, day.month, day.day, tzinfo=TZ)
     end = start + timedelta(days=1) - timedelta(seconds=1)
@@ -390,7 +417,7 @@ def history_for(day_str):
                 "fromTime": iso_offset(start), "toTime": iso_offset(end),
                 "orderByTimeAsc": True, "keys": HIST_KEYS}
         j = api_post("/deviceState/attribute/keys/history", body)
-        if page == 1:
+        if page == 1 and save_sample:
             try:
                 with open(HISTORY_SAMPLE, "w", encoding="utf-8") as f:
                     json.dump({"request": body, "response": j}, f, indent=1,
@@ -820,509 +847,30 @@ def restore_config_file(path, dry_run=True):
 # --------------------------------------------------------------------------
 # pagina
 # --------------------------------------------------------------------------
-HTML = r"""<!doctype html><html lang=pt><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1">
-<title>Amphere</title><style>
-:root{color-scheme:light;
- --page:#f9f9f9;--surface:#ffffff;--ink:#191919;--ink2:#666666;
- --grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.10);
- --s1:#257de0;--s2:#f47230;--good:#0aac23;--crit:#dc3c3d;--chip:#efefef}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;
- --page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
- --grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.10);
- --s1:#338ced;--s2:#e76624;--chip:#262626}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--page);color:var(--ink);
- font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-header{padding:14px 16px;display:flex;align-items:center;gap:8px;
- border-bottom:1px solid var(--ring);background:var(--surface)}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--axis)}
-.dot.on{background:var(--good)}
-.chip{margin-left:auto;background:var(--chip);padding:4px 10px;border-radius:12px;font-size:13px}
-.wrap{max-width:860px;margin:0 auto;padding:16px}
-.card{background:var(--surface);border:1px solid var(--ring);border-radius:14px;padding:16px;margin-bottom:16px}
-h2{font-size:15px;margin:0 0 12px;font-weight:600}
-.muted{color:var(--ink2)}
-small{color:var(--ink2);font-size:12px}
-.hero{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center}
-.hero .v{font-size:34px;font-weight:700}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-.tiles.t3{grid-template-columns:repeat(3,1fr)}
-.tile .v{font-size:20px;font-weight:600}
-.tile .l{font-size:12px;color:var(--ink2)}
-.controls{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
-button,input[type=date]{font:inherit;color:var(--ink);background:var(--surface);
- border:1px solid var(--ring);border-radius:8px;padding:6px 10px;cursor:pointer}
-button:hover{background:var(--chip)}
-.legend{display:flex;gap:16px;font-size:13px;color:var(--ink2);margin:12px 0 4px}
-.key{display:inline-block;width:14px;height:2px;border-radius:1px;vertical-align:middle;margin-right:6px}
-#chartbox{position:relative;transition:opacity .2s}
-#chart svg{display:block;width:100%;outline:none}
-#chart svg:focus-visible{outline:2px solid var(--s1);outline-offset:2px;border-radius:6px}
-.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--ring);
- border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.18);
- display:none;min-width:150px;z-index:2}
-.tip .h{color:var(--ink2);margin-bottom:4px}
-.tip .r{display:flex;align-items:center;gap:6px;margin-top:2px}
-.tip .r b{font-variant-numeric:tabular-nums;font-size:13px}
-.msg{padding:40px 0;text-align:center;color:var(--ink2)}
-details{margin-top:12px}summary{cursor:pointer;color:var(--ink2);font-size:13px}
-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;font-variant-numeric:tabular-nums}
-th,td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--grid)}
-th:first-child,td:first-child{text-align:left}
-.tablewrap{max-height:280px;overflow:auto}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px}
-.grid .card{margin:0}
-.big{font-size:22px;font-weight:700;margin:4px 0 8px}
-.row{display:flex;justify-content:space-between;font-size:13px;color:var(--ink2);margin-top:3px}
-.row b{color:var(--ink);font-weight:600}
-.err{border-color:var(--crit)}
-.tabs{display:flex;gap:4px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--ring)}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;
- padding:10px 12px;color:var(--ink2)}
-.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
-.tabs button:hover{background:var(--chip)}
-.warn{border-color:var(--crit);font-size:13px;line-height:1.5}
-.cfgrow{padding:12px 0;border-top:1px solid var(--grid)}
-.cfgrow:first-of-type{border-top:0}
-.cfghead{display:flex;gap:12px;align-items:flex-start}
-.cfghead .who{flex:1;min-width:0}
-.cfghead .who b{display:block;font-weight:600}
-.cfghead .val{text-align:right}
-.cfghead .cur{font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
-.cfgmeta{font-size:12px;color:var(--ink2);margin-top:2px}
-.cfghelp{font-size:13px;color:var(--ink2);margin-top:2px;line-height:1.4}
-.cfgedit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
-.cfgedit select,.cfgedit input{font:inherit;color:var(--ink);background:var(--surface);
- border:1px solid var(--ring);border-radius:8px;padding:6px 8px;min-width:140px}
-.blocked{font-size:12px;color:var(--ink2);margin-top:4px}
-.st{font-size:13px;margin-top:8px}
-.st.ok::before{content:"✓ ";color:var(--good);font-weight:700}
-.st.bad::before{content:"✕ ";color:var(--crit);font-weight:700}
-.st.info::before{content:"ℹ ";color:var(--ink2)}
-button.primary{background:var(--ink);color:var(--surface);border-color:var(--ink)}
-button.primary:hover{opacity:.9;background:var(--ink)}
-button.danger{background:var(--crit);color:#fff;border-color:var(--crit)}
-button:disabled{opacity:.45;cursor:not-allowed}
-dialog{border:1px solid var(--ring);border-radius:14px;background:var(--surface);color:var(--ink);
- max-width:440px;width:calc(100% - 32px);padding:20px}
-dialog::backdrop{background:rgba(0,0,0,.5)}
-dialog h3{margin:0 0 12px;font-size:16px}
-dialog .chg{font-size:15px;margin:8px 0 14px;font-variant-numeric:tabular-nums}
-dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-@media (max-width:560px){.tiles{grid-template-columns:1fr 1fr}.hero .v{font-size:26px}}
-</style></head><body>
-<header><span class=dot id=dot></span><b id=name>Amphere</b><span class=chip id=state>--</span></header>
-<nav class=tabs role=tablist>
- <button role=tab id=tbPanel aria-selected=true aria-controls=tabPanel>Painel</button>
- <button role=tab id=tbConfig aria-selected=false aria-controls=tabConfig>Configuração</button>
-</nav>
-<div class=wrap>
-<div class="card err" id=err style=display:none></div>
-<section id=tabPanel role=tabpanel>
+WEB_DIR = os.path.join(HERE, "web")
+WEB_INDEX = os.path.join(WEB_DIR, "index.html")
+STATIC_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+                ".svg": "image/svg+xml", ".ico": "image/x-icon", ".gif": "image/gif",
+                ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 
-<div class="card hero">
- <div><small>Geração agora</small><div class=v id=genNow>--</div></div>
- <div><small>Consumo agora</small><div class=v id=loadNow>--</div></div>
-</div>
 
-<div class=card>
- <h2>Energia gerada</h2>
- <div class=tiles>
-  <div class=tile><div class=v id=eToday>--</div><div class=l>Hoje</div></div>
-  <div class=tile><div class=v id=eMonth>--</div><div class=l>Mês</div></div>
-  <div class=tile><div class=v id=eYear>--</div><div class=l>Ano</div></div>
-  <div class=tile><div class=v id=eTotal>--</div><div class=l>Total</div></div>
- </div>
-</div>
+def static_file(url_path):
+    """Arquivo estatico de client/web (imagens etc.). None se nao existir/nao permitido."""
+    name = url_path.lstrip("/")
+    ext = os.path.splitext(name)[1].lower()
+    if not name or ext not in STATIC_TYPES:
+        return None
+    full = os.path.realpath(os.path.join(WEB_DIR, name))
+    if not full.startswith(os.path.realpath(WEB_DIR) + os.sep) or not os.path.isfile(full):
+        return None  # bloqueia ../ e caminhos fora da pasta web
+    with open(full, "rb") as f:
+        return f.read(), STATIC_TYPES[ext]
 
-<div class=card>
- <h2>Geração × consumo</h2>
- <div class=controls>
-  <button id=prev aria-label="Dia anterior">&#9664;</button>
-  <input type=date id=day aria-label="Dia">
-  <button id=next aria-label="Próximo dia">&#9654;</button>
-  <button id=today>Hoje</button>
- </div>
- <div class="tiles t3">
-  <div class=tile><div class=v id=hGen>--</div><div class=l>Gerado no dia</div></div>
-  <div class=tile><div class=v id=hLoad>--</div><div class=l>Consumido no dia</div></div>
-  <div class=tile><div class=v id=hBal>--</div><div class=l>Saldo (gerado − consumido)</div></div>
- </div>
- <div class=legend>
-  <span><span class=key style="background:var(--s1)"></span>Geração (kW)</span>
-  <span><span class=key style="background:var(--s2)"></span>Consumo (kW)</span>
- </div>
- <div id=chartbox><div id=chart></div><div class=tip id=tip></div></div>
- <small>Consumo = potência de saída AC do inversor para as cargas. Totais do dia
- estimados pela área sob cada curva.</small>
- <details><summary>Ver tabela</summary><div class=tablewrap><table id=tbl></table></div></details>
-</div>
 
-<div class=grid>
- <div class=card><h2>☀️ Solar</h2><div class=big id=pvp>--</div>
-  <div class=row>Tensão PV<b id=pvv>--</b></div><div class=row>Geração<b id=gen>--</b></div></div>
- <div class=card><h2>🔋 Bateria</h2><div class=big id=soc>--</div>
-  <div class=row>Tensão<b id=bv>--</b></div><div class=row>Carga<b id=bc>--</b></div>
-  <div class=row>Descarga<b id=bd>--</b></div><div class=row>Estado<b id=bs>--</b></div></div>
- <div class=card><h2>🔌 Rede</h2><div class=big id=gv>--</div>
-  <div class=row>Frequência<b id=gf>--</b></div><div class=row>Estado<b id=gs>--</b></div>
-  <div class=row>Injeção<b id=fin>--</b></div></div>
- <div class=card><h2>🏠 Carga</h2><div class=big id=op>--</div>
-  <div class=row>Uso<b id=lp>--</b></div><div class=row>Saída<b id=ov>--</b></div>
-  <div class=row>Frequência<b id=of>--</b></div></div>
-</div>
-<div class=card><h2>Detalhes</h2><div id=det></div></div>
-</section>
-
-<section id=tabConfig role=tabpanel hidden>
- <div class="card warn">
-  <b>⚠ Atenção — estas alterações são gravadas no inversor.</b><br>
-  Valores errados de tensão ou corrente de bateria podem danificar baterias e equipamentos.
-  Altere apenas o que você conhece. Toda gravação pede confirmação e fica registrada em
-  <code>client/config_writes.log</code>.
-  <div id=cfgUnbounded style=display:none><br><b>Modo --allow-unbounded ativo:</b> valores numéricos
-  sem faixa conhecida estão liberados. Confira o manual do inversor antes de gravar.</div>
- </div>
- <div class=controls>
-  <button id=cfgLoad class=primary>Recarregar do inversor</button>
-  <span class=muted id=cfgStatus></span>
- </div>
- <div id=cfgGroups></div>
-</section>
-<p><small id=upd></small></p>
-</div>
-
-<dialog id=dlg aria-labelledby=dlgTitle>
- <h3 id=dlgTitle>Confirmar alteração</h3>
- <div id=dlgName></div>
- <div class=chg id=dlgChange></div>
- <div class=muted id=dlgNote style="font-size:13px"></div>
- <div class=acts>
-  <button id=dlgCancel>Cancelar</button>
-  <button id=dlgOk class=danger>Gravar no inversor</button>
- </div>
-</dialog>
-
-<script>
-const TZ='America/Sao_Paulo';
-const NS='http://www.w3.org/2000/svg';
-const DET=[["Modo de saída","outputSourcePriority"],["Prioridade de carga","chargerSourcePriority"],
-["Tipo de bateria","batteryType"],["Corrente de carga máx.","maxTotalChargeCurrent"],
-["Tensão flutuação","floatChargingVoltage"],["Tensão bulk","bulkChargingVoltage"],
-["Potência aparente","outputApparentPower"],["Versão CPU","mainCPUVersion1"]];
-const $=id=>document.getElementById(id);
-const set=(id,v)=>{$(id).textContent=v;};
-const fmt=(v,d=2)=>v==null||isNaN(v)?'--':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
-const kwh=v=>v==null?'--':fmt(v,2)+' kWh';
-function fv(f,k){const x=f[k];if(!x)return'--';const v=x.valueDisplay??x.value;if(v==null)return'--';
- const u=x.unit||'';return u?v+' '+u:''+v;}
-function cssv(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
-
-/* ---------------- ao vivo ---------------- */
-async function tick(){
- try{
-  const d=await (await fetch('/data')).json();
-  if(d.error){$('err').style.display='';$('err').textContent='⚠ '+d.error;return;}
-  $('err').style.display='none';
-  const f=d.fields,dev=d.device,e=d.energy||{};
-  set('name',dev.name);$('dot').className='dot'+(dev.isOnline?' on':'');
-  $('dot').title=dev.isOnline?'Online':'Offline';
-  set('state',fv(f,'workingStates'));
-  set('genNow',fv(f,'generationPower'));set('loadNow',fv(f,'acOutputActivePower'));
-  set('eToday',kwh(e.today));set('eMonth',kwh(e.month));set('eYear',kwh(e.year));set('eTotal',kwh(e.total));
-  set('pvp',fv(f,'pvInputPower'));set('pvv',fv(f,'pvInputVoltage'));set('gen',fv(f,'generationPower'));
-  set('soc',fv(f,'batteryCapacity'));set('bv',fv(f,'batteryVoltage'));set('bc',fv(f,'batteryChargingCurrent'));
-  set('bd',fv(f,'batteryDischargeCurrent'));set('bs',fv(f,'batState'));
-  set('gv',fv(f,'acInputVoltage'));set('gf',fv(f,'acInputFrequency'));set('gs',fv(f,'gridState'));set('fin',fv(f,'feedInPower'));
-  set('op',fv(f,'acOutputActivePower'));set('lp',fv(f,'loadPercentage'));set('ov',fv(f,'outputVoltage'));set('of',fv(f,'outputFrequency'));
-  const det=$('det');det.replaceChildren();
-  for(const [n,k] of DET){const r=document.createElement('div');r.className='row';
-   r.append(n);const b=document.createElement('b');b.textContent=fv(f,k);r.append(b);det.append(r);}
-  set('upd','Atualizado '+new Date().toLocaleTimeString('pt-BR'));
- }catch(e){set('upd','erro: '+e);}
-}
-
-/* ---------------- historico ---------------- */
-let hist=null,cur=todayStr(),hover=-1;
-function todayStr(){return new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
-function shift(ds,n){const d=new Date(ds+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
-const hhmm=t=>new Intl.DateTimeFormat('pt-BR',{timeZone:TZ,hour:'2-digit',minute:'2-digit'}).format(new Date(t));
-
-async function loadHist(){
- $('day').value=cur;$('next').disabled=cur>=todayStr();$('day').max=todayStr();
- $('chartbox').style.opacity=.45;
- try{hist=await (await fetch('/history?date='+cur)).json();}catch(e){hist={error:String(e)};}
- $('chartbox').style.opacity=1;renderHist();
-}
-
-function renderHist(){
- const h=hist||{};
- set('hGen',kwh(h.genKwh));set('hLoad',kwh(h.loadKwh));
- set('hBal',h.genKwh==null||h.loadKwh==null?'--':(h.genKwh-h.loadKwh>=0?'+':'')+fmt(h.genKwh-h.loadKwh,2)+' kWh');
- drawChart(h);buildTable(h);
-}
-
-function niceMax(v){if(!(v>0))return 1;const p=Math.pow(10,Math.floor(Math.log10(v)));
- for(const m of [1,1.5,2,2.5,3,4,5,6,8,10]){if(m*p>=v)return m*p;}return 10*p;}
-function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);
- for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.append(e);return e;}
-function nearest(pts,t){if(!pts.length)return -1;let lo=0,hi=pts.length-1;
- while(hi-lo>1){const m=(lo+hi)>>1;if(pts[m][0]<t)lo=m;else hi=m;}
- return Math.abs(pts[lo][0]-t)<=Math.abs(pts[hi][0]-t)?lo:hi;}
-
-function drawChart(h){
- const box=$('chart');box.replaceChildren();$('tip').style.display='none';
- if(h.error){const m=document.createElement('div');m.className='msg';m.textContent='⚠ '+h.error;box.append(m);return;}
- const S=[{name:'Geração',color:cssv('--s1'),pts:h.gen||[]},{name:'Consumo',color:cssv('--s2'),pts:h.load||[]}];
- if(!S[0].pts.length&&!S[1].pts.length){const m=document.createElement('div');m.className='msg';
-  m.textContent=h.hint||'Sem dados para este dia.';box.append(m);return;}
- const W=box.clientWidth||600,H=280,M={l:44,r:78,t:14,b:30};
- const pw=W-M.l-M.r,ph=H-M.t-M.b,t0=h.dayStart,t1=h.dayEnd;
- let vmax=0;for(const s of S)for(const p of s.pts)vmax=Math.max(vmax,p[1]);
- const ymax=niceMax(vmax);
- const x=t=>M.l+(t-t0)/(t1-t0)*pw, y=v=>M.t+ph-(v/ymax)*ph;
- const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,height:H,tabindex:0,role:'img',
-  'aria-label':'Gráfico de geração e consumo em kW ao longo do dia. Use as setas para percorrer.'},box);
- const g=el('g',{},svg);
- for(let i=0;i<=4;i++){const v=ymax*i/4,yy=y(v);
-  el('line',{x1:M.l,x2:M.l+pw,y1:yy,y2:yy,stroke:i?cssv('--grid'):cssv('--axis'),'stroke-width':1},g);
-  const tx=el('text',{x:M.l-8,y:yy+4,'text-anchor':'end','font-size':11,fill:cssv('--ink2'),
-   'font-variant-numeric':'tabular-nums'},g);tx.textContent=fmt(v,v<10&&ymax<=4?1:0);}
- const ut=el('text',{x:M.l-8,y:M.t-2,'text-anchor':'end','font-size':11,fill:cssv('--ink2')},g);ut.textContent='kW';
- for(let hr=0;hr<=24;hr+=3){const xx=x(t0+hr*3600000);
-  const tx=el('text',{x:xx,y:H-8,'text-anchor':'middle','font-size':11,fill:cssv('--ink2')},g);
-  tx.textContent=String(hr).padStart(2,'0')+'h';}
- const GAP=20*60000;
- for(const s of S){if(!s.pts.length)continue;let d='';
-  s.pts.forEach((p,i)=>{const cmd=(i===0||p[0]-s.pts[i-1][0]>GAP)?'M':'L';d+=cmd+x(p[0]).toFixed(1)+' '+y(p[1]).toFixed(1);});
-  el('path',{d,fill:'none',stroke:s.color,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'},g);}
- /* rotulos diretos no fim das linhas */
- const ends=S.filter(s=>s.pts.length).map(s=>{const p=s.pts[s.pts.length-1];return{s,x:x(p[0]),y:y(p[1])};});
- ends.sort((a,b)=>a.y-b.y);for(let i=1;i<ends.length;i++)if(ends[i].y-ends[i-1].y<14)ends[i].y=ends[i-1].y+14;
- for(const e of ends){const tx=el('text',{x:Math.min(e.x+6,W-M.r+6),y:e.y+4,'font-size':12,fill:cssv('--ink2')},g);tx.textContent=e.s.name;}
- /* camada de hover */
- const hl=el('line',{y1:M.t,y2:M.t+ph,stroke:cssv('--axis'),'stroke-width':1,visibility:'hidden'},svg);
- const dots=S.map(s=>el('circle',{r:4,fill:s.color,stroke:cssv('--surface'),'stroke-width':2,visibility:'hidden'},svg));
- const times=[...new Set(S.flatMap(s=>s.pts.map(p=>p[0])))].sort((a,b)=>a-b);
- const hit=el('rect',{x:M.l,y:M.t,width:pw,height:ph,fill:'transparent'},svg);
- function show(t){
-  const tip=$('tip');hl.setAttribute('x1',x(t));hl.setAttribute('x2',x(t));hl.setAttribute('visibility','visible');
-  tip.replaceChildren();const hd=document.createElement('div');hd.className='h';hd.textContent=hhmm(t);tip.append(hd);
-  S.forEach((s,i)=>{const k=nearest(s.pts,t);const ok=k>=0&&Math.abs(s.pts[k][0]-t)<=15*60000;
-   if(ok){dots[i].setAttribute('cx',x(s.pts[k][0]));dots[i].setAttribute('cy',y(s.pts[k][1]));dots[i].setAttribute('visibility','visible');}
-   else dots[i].setAttribute('visibility','hidden');
-   const r=document.createElement('div');r.className='r';
-   const key=document.createElement('span');key.className='key';key.style.background=s.color;
-   const b=document.createElement('b');b.textContent=ok?fmt(s.pts[k][1],2)+' kW':'--';
-   const n=document.createElement('span');n.className='muted';n.textContent=s.name;
-   r.append(key,b,n);tip.append(r);});
-  tip.style.display='block';
-  const bw=$('chartbox').clientWidth,scale=bw/W,px=x(t)*scale;
-  tip.style.left=Math.max(0,Math.min(px+12,bw-tip.offsetWidth))+'px';tip.style.top='8px';
-  if(px+12+tip.offsetWidth>bw)tip.style.left=Math.max(0,px-12-tip.offsetWidth)+'px';
- }
- function hide(){hl.setAttribute('visibility','hidden');dots.forEach(d=>d.setAttribute('visibility','hidden'));$('tip').style.display='none';}
- function fromEvent(ev){const r=svg.getBoundingClientRect();const sx=(ev.clientX-r.left)*W/r.width;
-  const t=t0+(sx-M.l)/pw*(t1-t0);const k=nearest(times.map(v=>[v]),t);hover=k;return times[k];}
- hit.addEventListener('pointermove',ev=>show(fromEvent(ev)));
- hit.addEventListener('pointerleave',hide);
- svg.addEventListener('blur',hide);
- svg.addEventListener('keydown',ev=>{if(!times.length)return;
-  if(ev.key==='ArrowRight'){hover=Math.min(times.length-1,hover<0?times.length-1:hover+1);}
-  else if(ev.key==='ArrowLeft'){hover=Math.max(0,hover<0?times.length-1:hover-1);}
-  else if(ev.key==='Escape'){hide();return;}else return;
-  ev.preventDefault();show(times[hover]);});
-}
-
-function buildTable(h){
- const t=$('tbl');t.replaceChildren();
- const rows={};for(const [ts,v] of h.gen||[])(rows[ts]=rows[ts]||{}).g=v;
- for(const [ts,v] of h.load||[])(rows[ts]=rows[ts]||{}).l=v;
- const head=document.createElement('tr');for(const c of ['Hora','Geração (kW)','Consumo (kW)']){const th=document.createElement('th');th.textContent=c;head.append(th);}
- t.append(head);
- for(const ts of Object.keys(rows).map(Number).sort((a,b)=>a-b)){const tr=document.createElement('tr');
-  for(const v of [hhmm(ts),fmt(rows[ts].g,2),fmt(rows[ts].l,2)]){const td=document.createElement('td');td.textContent=v;tr.append(td);}
-  t.append(tr);}
-}
-
-$('prev').onclick=()=>{cur=shift(cur,-1);loadHist();};
-$('next').onclick=()=>{if(cur<todayStr()){cur=shift(cur,1);loadHist();}};
-$('today').onclick=()=>{cur=todayStr();loadHist();};
-$('day').onchange=e=>{if(e.target.value){cur=e.target.value>todayStr()?todayStr():e.target.value;loadHist();}};
-let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>hist&&drawChart(hist),150);});
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>hist&&renderHist());
-
-/* ---------------- configuracao ---------------- */
-const SESSION='__SESSION_TOKEN__';
-let cfg=null;
-async function post(url,body){
- const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Amphere-Token':SESSION},
-  body:JSON.stringify(body)});
- return r.json();
-}
-function mk(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
-const fmtNum=v=>Number(v).toLocaleString('pt-BR',{maximumFractionDigits:3});
-const withUnit=(v,u)=>v==null||v===''?'--':(u?v+' '+u:''+v);
-/* acha a opcao pelo valor bruto ou pelo texto original (ingles) que o inversor devolve */
-function optFind(a,v){if(v==null)return null;const s=String(v);
- return a.options.find(o=>String(o.value)===s)||a.options.find(o=>o.orig===s)||null;}
-function optText(a,v){const o=optFind(a,v);return o?o.text:null;}
-function curText(a){
- if(a.kind==='enum'){for(const v of [a.current,a.currentDisplay]){const t=optText(a,v);if(t)return t;}}
- return withUnit(a.currentDisplay??a.current,a.unit);
-}
-function setSt(st,kind,text){st.hidden=false;st.className='st '+kind;st.textContent=text;}
-
-let cfgGen=0;  /* recarregar cancela a leitura anterior */
-async function loadConfig(){
- const gen=++cfgGen;
- $('cfgStatus').textContent='Carregando lista de parâmetros…';$('cfgLoad').disabled=true;
- try{cfg=await (await fetch('/config')).json();}catch(e){cfg={error:String(e)};}
- if(gen!==cfgGen)return;
- renderConfig();
- if(!cfg.error)await readAll(gen);
- if(gen===cfgGen)$('cfgLoad').disabled=false;
-}
-/* le todos os parametros do inversor, 3 por vez (o servidor tambem limita) */
-async function readAll(gen){
- const all=(cfg.groups||[]).flatMap(g=>g.attributes).filter(a=>a.readable);
- let next=0,done=0,live=0;
- const prog=()=>{$('cfgStatus').textContent=done<all.length
-  ?`Lendo do inversor: ${done}/${all.length}`
-  :`${live} de ${all.length} parâmetros lidos do inversor`+(live<all.length?` · ${all.length-live} mostrando o valor da nuvem`:'');};
- prog();
- async function worker(){
-  while(next<all.length&&gen===cfgGen){const a=all[next++];if(await readOne(a))live++;done++;if(gen===cfgGen)prog();}
- }
- await Promise.all([worker(),worker(),worker()]);
-}
-function renderConfig(){
- const box=$('cfgGroups');box.replaceChildren();
- if(cfg.error){$('cfgStatus').textContent='⚠ '+cfg.error;return;}
- $('cfgUnbounded').style.display=cfg.allowUnbounded?'':'none';
- let n=0,w=0;
- for(const g of cfg.groups||[]){
-  const card=mk('div','card');card.append(mk('h2',null,g.name));
-  for(const a of g.attributes){n++;if(a.writable)w++;card.append(cfgRow(a));}
-  box.append(card);
- }
- $('cfgStatus').textContent=n?`${n} parâmetros · ${w} editáveis`:'O servidor não retornou parâmetros configuráveis.';
-}
-function cfgRow(a){
- const row=mk('div','cfgrow'),head=mk('div','cfghead'),who=mk('div','who');
- who.append(mk('b',null,a.name));
- if(a.help)who.append(mk('div','cfghelp',a.help));
- const meta=[];
- if(a.kind==='number'&&a.range)meta.push(`faixa ${fmtNum(a.range[0])} a ${fmtNum(a.range[1])}${a.unit?' '+a.unit:''}`);
- else if(a.hint)meta.push(a.hint);
- if(a.nameOrig&&a.nameOrig!==a.name)meta.push(a.nameOrig);
- who.append(mk('div','cfgmeta',meta.join(' · ')));
- const val=mk('div','val'),cur=mk('div','cur',a.readable?curText(a):'—'),
-  src=mk('div','cfgmeta',a.readable?'aguardando leitura…':'somente gravação');
- val.append(cur,src);
- const bEdit=mk('button',null,'Alterar');
- bEdit.disabled=a.readable||!a.writable;  /* libera depois da leitura do inversor */
- head.append(who,val,bEdit);row.append(head);
- if(!a.writable)row.append(mk('div','blocked','Edição bloqueada: '+a.why));
- const editor=mk('div','cfgedit'),st=mk('div','st');editor.hidden=true;st.hidden=true;
- row.append(editor,st);
- a.ui={cur,src,bEdit,st,editor};
- bEdit.onclick=()=>{if(editor.hidden)openEditor(a,editor,st,cur);else editor.hidden=true;};
- return row;
-}
-async function readOne(a,expected){
- const u=a.ui,after=expected!==undefined;
- if(!after)u.src.textContent='lendo do inversor…';
- let r;try{r=await post('/config/read',{key:a.key});}catch(e){r={ok:false,message:String(e)};}
- const v=r.ok?r.value:null;
- u.bEdit.disabled=!a.writable;
- if(v==null){
-  if(after)setSt(u.st,'bad','Não foi possível conferir no inversor'+(r.message?': '+r.message:'')+'. Use "Recarregar do inversor".');
-  else{u.src.textContent='valor da nuvem · leitura ao vivo falhou';u.src.title=r.message||'';}
-  return false;
- }
- a.current=v;a.currentDisplay=r.display;
- u.cur.textContent=curText(a);u.src.title='';
- u.src.textContent='ao vivo · '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
- if(after){
-  const fo=a.kind==='enum'?optFind(a,v):null;
-  const same=String(v)===String(expected)||(fo&&String(fo.value)===String(expected))||
-   (v!==''&&!isNaN(Number(v))&&!isNaN(Number(expected))&&Math.abs(Number(v)-Number(expected))<1e-6);
-  if(same)setSt(u.st,'ok','Confirmado no inversor: '+curText(a));
-  else setSt(u.st,'bad','O inversor ainda mostra '+curText(a)+'. Pode levar alguns segundos — use "Recarregar do inversor".');
- }
- return true;
-}
-function openEditor(a,editor,st,cur){
- editor.replaceChildren();editor.hidden=false;st.hidden=true;
- let input;
- if(a.kind==='enum'){
-  input=document.createElement('select');
-  const sel=optFind(a,a.current)||optFind(a,a.currentDisplay);
-  for(const o of a.options){const op=document.createElement('option');op.value=String(o.value);op.textContent=o.text;
-   if(sel&&o===sel)op.selected=true;input.append(op);}
- }else{
-  input=document.createElement('input');input.type='number';input.step='any';input.inputMode='decimal';
-  if(a.range){input.min=a.range[0];input.max=a.range[1];}
-  if(a.current!=null&&!isNaN(Number(a.current)))input.value=a.current;
- }
- input.setAttribute('aria-label','Novo valor de '+a.name);
- const bOk=mk('button','primary','Revisar'),bNo=mk('button',null,'Cancelar');
- editor.append(input,mk('span','muted',a.unit||''),bOk,bNo);input.focus();
- bNo.onclick=()=>{editor.hidden=true;};
- bOk.onclick=()=>{
-  let val=input.value,shown;
-  if(a.kind==='enum'){shown=input.options[input.selectedIndex].textContent;}
-  else{
-   const v=Number(String(val).replace(',','.'));
-   if(val===''||!isFinite(v)){setSt(st,'bad','Digite um número.');return;}
-   if(a.range&&(v<a.range[0]||v>a.range[1])){
-    setSt(st,'bad',`Fora da faixa permitida (${fmtNum(a.range[0])} a ${fmtNum(a.range[1])} ${a.unit}).`);return;}
-   val=v;shown=withUnit(fmtNum(v),a.unit);
-  }
-  const curOpt=a.kind==='enum'?(optFind(a,a.current)||optFind(a,a.currentDisplay)):null;
-  if(String(val)===String(curOpt?curOpt.value:a.current)){setSt(st,'info','Esse já é o valor atual.');return;}
-  confirmWrite(a,val,shown,editor,st,cur);
- };
-}
-function confirmWrite(a,val,shown,editor,st,cur){
- const d=$('dlg');
- $('dlgName').textContent=a.name;
- $('dlgChange').replaceChildren(mk('span',null,curText(a)),mk('span','muted',' → '),mk('b',null,shown));
- $('dlgNote').textContent=(a.warn?'⚠ O fabricante pede atenção antes de alterar este parâmetro. ':'')+
-  'O comando vai para o inversor pela nuvem da Siseli. Confira o valor antes de confirmar.';
- $('dlgOk').disabled=false;
- $('dlgCancel').onclick=()=>d.close();
- $('dlgOk').onclick=async()=>{
-  $('dlgOk').disabled=true;d.close();
-  setSt(st,'info','Gravando…');
-  let r;try{r=await post('/config/write',{key:a.key,value:val});}catch(e){r={ok:false,message:String(e)};}
-  if(!r.ok){setSt(st,'bad','Não gravado: '+(r.message||'erro desconhecido'));return;}
-  editor.hidden=true;
-  a.current=val;a.currentDisplay=a.kind==='enum'?null:val;cur.textContent=shown;
-  if(!a.readable){setSt(st,'ok','Comando aceito'+(r.message?' ('+r.message+')':'')+'. Este parâmetro não pode ser lido de volta.');return;}
-  setSt(st,'ok','Comando aceito'+(r.message?' ('+r.message+')':'')+'. Conferindo no inversor…');
-  setTimeout(()=>readOne(a,val),4000);
- };
- d.showModal();
-}
-$('cfgLoad').onclick=loadConfig;
-
-/* ---------------- abas ---------------- */
-function selectTab(which){
- const p=which==='panel';
- $('tabPanel').hidden=!p;$('tabConfig').hidden=p;
- $('tbPanel').setAttribute('aria-selected',String(p));$('tbConfig').setAttribute('aria-selected',String(!p));
- if(!p&&!cfg)loadConfig();
- if(p&&hist)drawChart(hist);
-}
-$('tbPanel').onclick=()=>selectTab('panel');
-$('tbConfig').onclick=()=>selectTab('config');
-
-tick();setInterval(tick,15000);
-loadHist();setInterval(()=>{if(cur===todayStr())loadHist();},5*60000);
-</script></body></html>"""
+def page_html():
+    """Le a pagina a cada requisicao (editar o HTML nao exige reiniciar o servidor)."""
+    with open(WEB_INDEX, encoding="utf-8") as f:
+        return f.read().replace("__SESSION_TOKEN__", SESSION_TOKEN)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1391,7 +939,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlparse(self.path)
         if url.path in ("/", "/index.html"):
-            page = HTML.replace("__SESSION_TOKEN__", SESSION_TOKEN)
+            page = page_html()
             self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         elif url.path == "/config":
             try:
@@ -1418,8 +966,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(history_for(day))
             except Exception as e:
                 self._json({"error": str(e)})
+        elif url.path == "/week":
+            end = (parse_qs(url.query).get("end") or [None])[0]
+            try:
+                self._json(week_summary(end))
+            except Exception as e:
+                self._json({"error": str(e)})
         else:
-            self._send(404, b"not found", "text/plain")
+            st = static_file(url.path)
+            if st:
+                self._send(200, st[0], st[1])
+            else:
+                self._send(404, b"not found", "text/plain")
 
 
 def main():
