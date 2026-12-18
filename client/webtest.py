@@ -28,6 +28,7 @@ import threading
 import time
 import webbrowser
 from datetime import date, datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
 from getpass import getpass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -669,6 +670,154 @@ def read_config(key):
 
 
 # --------------------------------------------------------------------------
+# backup e restauracao da configuracao (arquivo JSON)
+# --------------------------------------------------------------------------
+BACKUP_FORMAT = "amphere-config-backup"
+BACKUP_VERSION = 1
+MAX_BACKUP_BODY = 2 * 1024 * 1024   # um backup completo passa bem dos 4 KB de MAX_BODY
+
+
+def _same_value(a, b):
+    try:
+        return float(str(a).replace(",", ".")) == float(str(b).replace(",", "."))
+    except (TypeError, ValueError):
+        return str(a).strip() == str(b).strip()
+
+
+def export_config_backup():
+    """Le todos os parametros legiveis do inversor e devolve o backup (dict pronto para JSON)."""
+    if not _config_cache["attrs"]:
+        load_config()
+    readable = [a for a in _config_cache["attrs"].values() if a["readable"]]
+
+    def one(a):
+        try:
+            r = read_config(a["key"])
+        except Exception as e:
+            return None, str(e)
+        if not r["ok"] or r["value"] is None:
+            return None, r["message"] or "sem valor"
+        return r, None
+
+    with ThreadPoolExecutor(3) as ex:
+        results = list(ex.map(one, readable))
+    params, failed = [], []
+    for a, (r, err) in zip(readable, results):
+        if r is None:
+            failed.append({"key": a["key"], "name": a["name"], "message": err})
+            continue
+        params.append({"key": a["key"], "name": a["name"], "unit": a["unit"],
+                       "value": r["value"], "display": r["display"]})
+    for a in _config_cache["attrs"].values():
+        if not a["readable"]:
+            failed.append({"key": a["key"], "name": a["name"], "message": "somente gravação"})
+    return {"format": BACKUP_FORMAT, "version": BACKUP_VERSION,
+            "exportedAt": datetime.now(TZ).isoformat(timespec="seconds"),
+            "count": len(params), "params": params, "failed": failed}
+
+
+def parse_backup(obj):
+    """Valida o formato do backup. Devolve a lista de parametros ou levanta ValueError."""
+    if not isinstance(obj, dict) or obj.get("format") != BACKUP_FORMAT:
+        raise ValueError("o arquivo não é um backup de configuração do Amphere")
+    if obj.get("version") != BACKUP_VERSION:
+        raise ValueError(f"versão de backup não suportada: {obj.get('version')}")
+    params = obj.get("params")
+    if not isinstance(params, list) or not params:
+        raise ValueError("backup sem parâmetros")
+    seen = set()
+    for p in params:
+        if not isinstance(p, dict) or not isinstance(p.get("key"), str) or p.get("value") is None:
+            raise ValueError("entrada inválida no backup")
+        if isinstance(p["value"], (dict, list)):
+            raise ValueError(f"valor inválido para {p['key']}")
+        if p["key"] in seen:
+            raise ValueError(f"parâmetro repetido no backup: {p['key']}")
+        seen.add(p["key"])
+    return params
+
+
+def load_backup_file(path):
+    """Le um arquivo de backup (JSON) e devolve a lista de parametros validada."""
+    with open(path, encoding="utf-8") as f:
+        try:
+            obj = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"arquivo não é JSON válido: {e}")
+    return parse_backup(obj)
+
+
+def apply_backup(params, dry_run=True):
+    """Compara o backup com o inversor e, se dry_run=False, grava so o que mudou.
+
+    Devolve uma linha por parametro com status: 'alterar', 'igual', 'pular', 'erro',
+    'gravado' ou 'falhou'. Ao primeiro erro de gravacao, o restante nao e enviado.
+    """
+    if not _config_cache["attrs"]:
+        load_config()
+    rows, pending = [], []
+    for p in params:
+        key = p["key"]
+        a = _config_cache["attrs"].get(key)
+        row = {"key": key, "name": a["name"] if a else (p.get("name") or key),
+               "to": p["value"], "toDisplay": p.get("display"), "from": None,
+               "status": "", "message": ""}
+        rows.append(row)
+        if a is None:
+            row.update(status="pular", message="parâmetro não existe neste inversor")
+            continue
+        if not a["writable"]:
+            row.update(status="pular", message=a["why"] or "sem permissão de gravação")
+            continue
+        try:
+            validate_write(key, p["value"])
+        except ValueError as e:
+            row.update(status="erro", message=str(e))
+            continue
+        pending.append(row)
+
+    def current(row):
+        if not _config_cache["attrs"][row["key"]]["readable"]:
+            return None, None
+        try:
+            r = read_config(row["key"])
+        except Exception:
+            return None, None
+        return r["value"], r["display"]
+
+    with ThreadPoolExecutor(3) as ex:
+        values = list(ex.map(current, pending))
+    to_write = []
+    for row, (cur, disp) in zip(pending, values):
+        row["from"] = disp if disp is not None else cur
+        if cur is not None and _same_value(cur, row["to"]):
+            row.update(status="igual", message="já está com este valor")
+        else:
+            row["status"] = "alterar"
+            to_write.append(row)
+
+    failed = False
+    if not dry_run:
+        for row in to_write:
+            if failed:
+                row.update(status="pular", message="não gravado (interrompido após uma falha)")
+                continue
+            try:
+                r = write_config(row["key"], row["to"])
+            except ValueError as e:
+                r = {"ok": False, "message": str(e)}
+            row.update(status="gravado" if r["ok"] else "falhou", message=r["message"])
+            failed = failed or not r["ok"]
+    return {"dryRun": dry_run, "rows": rows, "ok": not failed,
+            "changes": sum(1 for r in rows if r["status"] in ("alterar", "gravado", "falhou"))}
+
+
+def restore_config_file(path, dry_run=True):
+    """Le o arquivo de backup e aplica no inversor (com dry_run=True, so mostra o plano)."""
+    return apply_backup(load_backup_file(path), dry_run=dry_run)
+
+
+# --------------------------------------------------------------------------
 # pagina
 # --------------------------------------------------------------------------
 HTML = r"""<!doctype html><html lang=pt><head><meta charset=utf-8>
@@ -1180,11 +1329,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype):
+    def _send(self, code, body, ctype, headers=()):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1208,11 +1359,16 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        if length <= 0 or length > MAX_BODY:
+        limit = MAX_BACKUP_BODY if url.path == "/config/restore" else MAX_BODY
+        if length <= 0 or length > limit:
             self._json({"ok": False, "message": "corpo inválido"}, 400)
             return
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if url.path == "/config/restore":  # {"backup": {...}, "apply": true|false}
+                params = parse_backup(body.get("backup"))
+                self._json(apply_backup(params, dry_run=body.get("apply") is not True))
+                return
             key = body.get("key")
             if not isinstance(key, str) or not key:
                 raise ValueError("parâmetro ausente")
@@ -1240,6 +1396,15 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/config":
             try:
                 self._json(load_config())
+            except Exception as e:
+                self._json({"error": str(e)})
+        elif url.path == "/config/backup":
+            try:
+                data = export_config_backup()
+                name = f"amphere-config-{datetime.now(TZ):%Y%m%d-%H%M}.json"
+                self._send(200, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"),
+                           "application/json; charset=utf-8",
+                           headers=[("Content-Disposition", f'attachment; filename="{name}"')])
             except Exception as e:
                 self._json({"error": str(e)})
         elif url.path == "/data":
