@@ -1,0 +1,100 @@
+{
+  "_sobre": "Tradução pt-BR dos parâmetros de configuração do inversor (o servidor Siseli só traz en/zh). Chaves = 'key' do atributo/grupo.",
+  "groups": {
+    "inverter_setting": "Inversor",
+    "battery_setting": "Bateria e equalização",
+    "system_setting": "Sistema",
+    "grid_setting": "Rede elétrica",
+    "load_setting": "Saída e cargas"
+  },
+  "names": {
+    "overLoadRestartSetting": "Religar sozinho após sobrecarga",
+    "overTemperatureAutoRestartSetting": "Religar sozinho após superaquecimento",
+    "buzzerAlarmSetting": "Alarme sonoro (buzzer)",
+    "autoReturnToDefaultDisplayScreen": "Display volta sozinho à tela inicial",
+    "lcdBacklightSetting": "Luz de fundo do display",
+    "beepsWhilePrimarySourceInterupt": "Bipar quando a fonte principal cair",
+    "transferToBypassFromOverload": "Passar para bypass em sobrecarga",
+    "recordFaultCodeSetting": "Registrar códigos de falha",
+    "rgbOnAndOffControlSetting": "Iluminação LED (RGB)",
+    "settingBatteryType": "Tipo de bateria",
+    "chargerSourcePrioritySetting": "Prioridade de carga da bateria",
+    "setMaxChargingCurrent": "Corrente máxima de carga (total)",
+    "setUtilityMaxChargingCurrent": "Corrente máxima de carga pela rede",
+    "comebackUtilityModeVolSBUPriority": "Tensão para voltar à rede (modo SBU)",
+    "setBatteryCVChargeVoltage": "Tensão de carga bulk (CV)",
+    "comebackBatteryModeVolSBUPriority": "Tensão para voltar à bateria (modo SBU)",
+    "setBatteryFloatChargingVoltage": "Tensão de flutuação",
+    "LowBatteryCutOffVoltageSetting": "Tensão de corte por bateria baixa",
+    "batteryEqualizationSetting": "Equalização da bateria",
+    "batteryEqualizationActivateImmediate": "Iniciar equalização agora",
+    "setBatteryEqualizationVoltage": "Tensão de equalização",
+    "setBatteryEqualizationTime": "Duração da equalização",
+    "setBatteryEqualizationOverTime": "Tempo limite da equalização",
+    "batteryEqualizationIntervalSetting": "Intervalo entre equalizações",
+    "oneClickRestoreToFactorySetting": "Restaurar padrão de fábrica",
+    "acInputRangeSetting": "Faixa de tensão da entrada AC",
+    "batteryPowerLimitingSetting": "Injeção na rede (grid-tie)",
+    "outputDelaySetting": "Corrente de injeção na rede",
+    "outputSourcePrioritySetting": "Prioridade da fonte de saída",
+    "outputVoltageSettings": "Tensão de saída",
+    "outputFrequencySetting": "Frequência de saída",
+    "cutOffVoltBatteryForSmartMainLoad": "Saída dupla (segunda carga)",
+    "lowDCCutOffSOCSetting": "Tensão de desligamento da segunda saída"
+  },
+  "help": {
+    "outputSourcePrioritySetting": "Ordem em que o inversor usa as fontes para alimentar a casa.",
+    "chargerSourcePrioritySetting": "De onde vem a energia para carregar a bateria.",
+    "setMaxChargingCurrent": "Limite da corrente de carga somando solar e rede.",
+    "setUtilityMaxChargingCurrent": "Limite da corrente de carga vinda da rede.",
+    "comebackUtilityModeVolSBUPriority": "No modo SBU, quando a bateria cair até esta tensão, a casa passa para a rede.",
+    "comebackBatteryModeVolSBUPriority": "No modo SBU, quando a bateria subir até esta tensão, a casa volta para a bateria.",
+    "LowBatteryCutOffVoltageSetting": "Abaixo desta tensão o inversor corta a saída para proteger a bateria.",
+    "batteryEqualizationActivateImmediate": "Dispara uma equalização imediatamente. Use só com baterias que suportam equalização.",
+    "transferToBypassFromOverload": "Em sobrecarga, alimenta as cargas direto pela rede.",
+    "acInputRangeSetting": "APL aceita mais variação da rede; UPS é mais restrito e troca mais rápido.",
+    "batteryPowerLimitingSetting": "Permite injetar o excedente solar na rede.",
+    "cutOffVoltBatteryForSmartMainLoad": "Liga ou desliga a segunda saída de carga (SECOND OUT).",
+    "lowDCCutOffSOCSetting": "Tensão da bateria em que a segunda saída é desligada."
+  },
+  "options": {
+    "settingBatteryType": {
+      "0": "AGM (chumbo-ácido selada)",
+      "1": "Chumbo-ácido inundada (FLD)",
+      "2": "Personalizada (USE)",
+      "3": "Lítio (LIB)",
+      "5": "Lítio (LIP)",
+      "6": "Lítio (LIL)"
+    },
+    "chargerSourcePrioritySetting": {
+      "0": "Solar primeiro (CSO)",
+      "1": "Solar e rede juntos (SNU)",
+      "2": "Somente solar (OSO)"
+    },
+    "outputSourcePrioritySetting": {
+      "0": "Rede → solar → bateria (USB)",
+      "1": "Solar → rede → bateria (SUB)",
+      "2": "Solar → bateria → rede (SBU)"
+    },
+    "acInputRangeSetting": {
+      "0": "Eletrodomésticos – faixa ampla (APL)",
+      "1": "Nobreak – faixa estreita (UPS)"
+    },
+    "oneClickRestoreToFactorySetting": {
+      "1": "Restaurar padrão de fábrica"
+    }
+  },
+  "generic": {
+    "disable": "Desativado",
+    "disabled": "Desativado",
+    "enable": "Ativado",
+    "enabled": "Ativado",
+    "use": "Ativado",
+    "off": "Desligado",
+    "on": "Ligado"
+  },
+  "units": {
+    "day": "dias",
+    "days": "dias"
+  }
+}

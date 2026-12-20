@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'config.dart';
+import 'history.dart';
+import 'house.dart';
+import 'theme.dart';
+import 'wordmark.dart';
 
 void main() => runApp(const AmphereApp());
 
 final api = SiseliApi();
-
-const _seed = Color(0xFF2E7D32);
 
 class AmphereApp extends StatelessWidget {
   const AmphereApp({super.key});
@@ -15,11 +18,7 @@ class AmphereApp extends StatelessWidget {
     return MaterialApp(
       title: 'Amphere',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-            seedColor: _seed, brightness: Brightness.dark),
-        useMaterial3: true,
-      ),
+      theme: amphereTheme(),
       home: const Gate(),
     );
   }
@@ -47,8 +46,10 @@ class _GateState extends State<Gate> {
     try {
       await api.loginSaved();
       return true;
-    } catch (_) {
-      return false;
+    } catch (e) {
+      // Sem rede na abertura: continua no painel (que tenta de novo),
+      // em vez de jogar o usuario na tela de login.
+      return isNetworkError(e);
     }
   }
 
@@ -61,7 +62,7 @@ class _GateState extends State<Gate> {
           return const Scaffold(
               body: Center(child: CircularProgressIndicator()));
         }
-        return snap.data! ? const Dashboard() : const LoginScreen();
+        return snap.data! ? const HomeShell() : const LoginScreen();
       },
     );
   }
@@ -88,7 +89,7 @@ class _LoginScreenState extends State<LoginScreen> {
       await api.login(_account.text.trim(), _password.text);
       if (mounted) {
         Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const Dashboard()));
+            MaterialPageRoute(builder: (_) => const HomeShell()));
       }
     } catch (e) {
       setState(() => _error = e.toString());
@@ -100,59 +101,238 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 380),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Icon(Icons.solar_power, size: 64, color: _seed),
-                const SizedBox(height: 12),
-                Text('Amphere',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineMedium),
-                const SizedBox(height: 32),
-                TextField(
-                  controller: _account,
-                  decoration: const InputDecoration(
-                    labelText: 'Conta (e-mail ou celular)',
-                    border: OutlineInputBorder(),
-                  ),
-                  autofillHints: const [AutofillHints.username],
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _password,
-                  obscureText: true,
-                  onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    labelText: 'Senha',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 16),
-                  Text(_error!,
-                      style: const TextStyle(color: Colors.redAccent)),
+      backgroundColor: kPage,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // parte de cima: pontinhos e o wordmark
+            Expanded(
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Positioned.fill(
+                      child: CustomPaint(painter: _DotsPainter())),
+                  const AmphereWordmark(fontSize: 44),
                 ],
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: _busy ? null : _submit,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: _busy
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('Entrar'),
-                  ),
-                ),
-              ],
+              ),
             ),
+            // parte de baixo: painel preto com o formulario
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(24, 32, 24, 32),
+              decoration: const BoxDecoration(
+                color: kBlack,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w300,
+                          color: Colors.white,
+                          height: 1.15),
+                      children: [
+                        TextSpan(text: 'Bem-vindo '),
+                        TextSpan(
+                            text: 'de volta',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                        TextSpan(text: ','),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Entre para acompanhar sua energia solar.',
+                    style: TextStyle(color: Color(0xFF8A8A8A), fontSize: 14),
+                  ),
+                  const SizedBox(height: 28),
+                  _DarkField(
+                    controller: _account,
+                    hint: 'Conta (e-mail ou celular)',
+                    icon: Icons.person_outline,
+                    autofill: const [AutofillHints.username],
+                  ),
+                  const SizedBox(height: 12),
+                  _DarkField(
+                    controller: _password,
+                    hint: 'Senha',
+                    icon: Icons.lock_outline,
+                    obscure: true,
+                    onSubmitted: _submit,
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_error!, style: const TextStyle(color: kRed)),
+                  ],
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    height: 56,
+                    child: FilledButton(
+                      onPressed: _busy ? null : _submit,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kYellow,
+                        foregroundColor: kBlack,
+                        disabledBackgroundColor: kYellow.withValues(alpha: 0.5),
+                        shape: const StadiumBorder(),
+                        textStyle: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
+                      child: _busy
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: kBlack))
+                          : const Text('Entrar'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Campo escuro em formato de pilula, como no design.
+class _DarkField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final IconData icon;
+  final bool obscure;
+  final VoidCallback? onSubmitted;
+  final Iterable<String>? autofill;
+  const _DarkField({
+    required this.controller,
+    required this.hint,
+    required this.icon,
+    this.obscure = false,
+    this.onSubmitted,
+    this.autofill,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(999),
+      borderSide: const BorderSide(color: Color(0xFF2A2A2A)),
+    );
+    return TextField(
+      controller: controller,
+      obscureText: obscure,
+      autofillHints: autofill,
+      onSubmitted: onSubmitted == null ? null : (_) => onSubmitted!(),
+      style: const TextStyle(color: Colors.white),
+      cursorColor: kYellow,
+      decoration: InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: Color(0xFF8A8A8A)),
+        prefixIcon: Icon(icon, color: const Color(0xFF8A8A8A)),
+        filled: true,
+        fillColor: const Color(0xFF141414),
+        contentPadding: const EdgeInsets.symmetric(vertical: 18),
+        border: border,
+        enabledBorder: border,
+        focusedBorder: border.copyWith(
+            borderSide: const BorderSide(color: kYellow, width: 1.5)),
+      ),
+    );
+  }
+}
+
+/// Pontinhos de fundo da parte de cima do login.
+class _DotsPainter extends CustomPainter {
+  const _DotsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = const Color(0xFFD0D0D0);
+    const step = 14.0;
+    for (var y = step / 2; y < size.height; y += step) {
+      for (var x = step / 2; x < size.width; x += step) {
+        canvas.drawCircle(Offset(x, y), 1.1, p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DotsPainter old) => false;
+}
+
+/// Casca do app: barra inferior (Inicio / Estatistica / Configuracao).
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _index = 0;
+  String? _deviceId;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDevice();
+  }
+
+  Future<void> _loadDevice() async {
+    try {
+      final d = (await api.devices()).firstOrNull;
+      final id = (d?['id'] ?? d?['deviceId'])?.toString();
+      if (id == null) throw ApiException('Nenhum dispositivo encontrado');
+      if (mounted) setState(() => _deviceId = id);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _logout() async {
+    await api.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+  }
+
+  Widget _needDevice(Widget Function(String id) build) {
+    final id = _deviceId;
+    if (id != null) return build(id);
+    if (_error != null) return Center(child: Text(_error!));
+    return const Center(child: CircularProgressIndicator());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: IndexedStack(
+        index: _index,
+        children: [
+          const Dashboard(),
+          _needDevice((id) => HistoryScreen(api: api, deviceId: id)),
+          _needDevice(
+              (id) => ConfigScreen(api: api, deviceId: id, onLogout: _logout)),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: FloatingNav(
+            index: _index,
+            onTap: (i) => setState(() => _index = i),
+            items: const [
+              (Icons.home_outlined, 'Início'),
+              (Icons.insights_outlined, 'Estatística'),
+              (Icons.settings_outlined, 'Configuração'),
+            ],
           ),
         ),
       ),
@@ -166,362 +346,254 @@ class Dashboard extends StatefulWidget {
   State<Dashboard> createState() => _DashboardState();
 }
 
-class _DashboardState extends State<Dashboard> {
+class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   Map<String, dynamic>? _device;
   Map<String, dynamic> _fields = {};
   String? _error;
   bool _loading = true;
+  bool _busy = false;
+  int _failures = 0;
   DateTime? _updated;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
     _timer = Timer.periodic(const Duration(seconds: 20), (_) => _refresh());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     super.dispose();
   }
 
+  // Ao voltar do segundo plano: conexao nova e atualizacao imediata.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      api.resetHttp();
+      _refresh();
+    }
+  }
+
+  String? get _deviceId => (_device?['id'] ?? _device?['deviceId'])?.toString();
+
   Future<void> _refresh() async {
+    if (_busy) return;
+    _busy = true;
     try {
       _device ??= (await api.devices()).firstOrNull;
-      final id = _device?['id']?.toString() ?? _device?['deviceId']?.toString();
+      final id = _deviceId;
       if (id == null) throw ApiException('Nenhum dispositivo encontrado');
       final fields = await api.deviceState(id);
       if (!mounted) return;
       setState(() {
         _fields = fields;
         _error = null;
+        _failures = 0;
         _loading = false;
         _updated = DateTime.now();
       });
     } catch (e) {
       if (!mounted) return;
+      _failures++;
       setState(() {
-        _error = e.toString();
+        // Com dados anteriores na tela, so mostra erro apos falhas seguidas.
+        // Os valores antigos continuam, com a hora da ultima leitura.
+        if (_fields.isEmpty || _failures >= 3) {
+          _error = isNetworkError(e)
+              ? 'Sem conexão com a nuvem Siseli. Tentando de novo…'
+              : e.toString();
+        }
         _loading = false;
       });
+    } finally {
+      _busy = false;
     }
   }
 
-  // valueDisplay + unidade de um campo do inversor
-  String _fv(String key, {String fallback = '--'}) {
+  // (valor, unidade) de um campo do inversor
+  (String, String) _vu(String key) {
     final f = _fields[key];
-    if (f is! Map) return fallback;
+    if (f is! Map) return ('--', '');
     final v = f['valueDisplay'] ?? f['value'];
-    if (v == null) return fallback;
-    final u = (f['unit'] ?? '').toString();
-    return u.isEmpty ? '$v' : '$v $u';
+    return (v == null ? '--' : '$v', (f['unit'] ?? '').toString());
   }
 
-  Future<void> _logout() async {
-    await api.logout();
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const LoginScreen()));
+  // valor e unidade juntos: "5.4 kW"
+  String _fv(String key) {
+    final vu = _vu(key);
+    if (vu.$1 == '--') return '--';
+    return vu.$2.isEmpty ? vu.$1 : '${vu.$1} ${vu.$2}';
+  }
+
+  String _dev(String key) {
+    final v = _device?[key];
+    return v == null ? '--' : '$v';
   }
 
   @override
   Widget build(BuildContext context) {
-    final name = _device?['name']?.toString() ??
-        _device?['dtuName']?.toString() ??
-        'Inversor';
     final online = _device?['isOnline'] == true;
+    final gen = _vu('generationPower');
+    final updated = _updated;
+    final hhmm = updated == null
+        ? ''
+        : '${updated.hour.toString().padLeft(2, '0')}:${updated.minute.toString().padLeft(2, '0')}';
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(name, overflow: TextOverflow.ellipsis),
-        actions: [
-          IconButton(
-              onPressed: _refresh, icon: const Icon(Icons.refresh)),
-          PopupMenuButton<String>(
-            onSelected: (v) {
-              if (v == 'logout') _logout();
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'logout', child: Text('Sair')),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              // barra fixa no topo (sticky): titulo no centro, atualizar a direita
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: StickyBarDelegate(
+                  title: 'Overview',
+                  status:
+                      '${online ? 'Online' : 'Offline'}${hhmm.isEmpty ? '' : ' · atualizado $hhmm'}',
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.errorContainer,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(_error!),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 80),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else ...[
+                      const Text('GERANDO AGORA',
+                          style: TextStyle(
+                              color: kMuted, fontSize: 12, letterSpacing: 1)),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(gen.$1,
+                              style: const TextStyle(
+                                  fontSize: 72,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1)),
+                          const SizedBox(width: 6),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(gen.$2.isEmpty ? 'kW' : gen.$2,
+                                style: const TextStyle(
+                                    fontSize: 22, color: kMuted)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      HouseView(
+                        solar: _fv('generationPower'),
+                        home: _fv('acOutputActivePower'),
+                        battery: _fv('batteryCapacity'),
+                        grid: _fv('feedInPower'),
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: kSheet,
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                        child: Column(
+                          children: [
+                            Accordion(
+                              title: 'Energia',
+                              trailing:
+                                  '${_dev('dailyProducedQuantity')} kWh gerados hoje',
+                              initiallyOpen: true,
+                              children: [
+                                KeyValueRow(
+                                    label: 'Solar (PV)',
+                                    value: _fv('pvInputPower')),
+                                KeyValueRow(
+                                    label: 'Bateria',
+                                    value: _fv('batteryCapacity')),
+                                KeyValueRow(
+                                    label: 'Rede', value: _fv('feedInPower')),
+                                KeyValueRow(
+                                    label: 'Carga',
+                                    value: _fv('acOutputActivePower')),
+                                KeyValueRow(
+                                    label: 'Uso da carga',
+                                    value: _fv('loadPercentage')),
+                              ],
+                            ),
+                            const Divider(height: 1, color: kLine),
+                            Accordion(
+                              title: 'Produção',
+                              trailing:
+                                  '${_dev('totalProducedQuantity')} kWh total',
+                              children: [
+                                KeyValueRow(
+                                    label: 'Tensão PV',
+                                    value: _fv('pvInputVoltage')),
+                                KeyValueRow(
+                                    label: 'Tensão da bateria',
+                                    value: _fv('batteryVoltage')),
+                                KeyValueRow(
+                                    label: 'Tensão da rede',
+                                    value: _fv('acInputVoltage')),
+                                KeyValueRow(
+                                    label: 'Frequência da rede',
+                                    value: _fv('acInputFrequency')),
+                              ],
+                            ),
+                            const Divider(height: 1, color: kLine),
+                            Accordion(
+                              title: 'Detalhes',
+                              children: [
+                                for (final e in _detailItems)
+                                  KeyValueRow(label: e.$1, value: _fv(e.$2)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
             ],
           ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (_error != null)
-                    Card(
-                      color: Theme.of(context).colorScheme.errorContainer,
-                      child: ListTile(
-                        leading: const Icon(Icons.warning_amber),
-                        title: Text(_error!),
-                      ),
-                    ),
-                  _StatusBar(
-                    online: online,
-                    state: _fv('workingStates', fallback: '--'),
-                    updated: _updated,
-                  ),
-                  const SizedBox(height: 12),
-                  _HeroPower(
-                    power: _fv('generationPower'),
-                    today: _device?['dailyProducedQuantity']?.toString(),
-                    total: _device?['totalProducedQuantity']?.toString(),
-                  ),
-                  const SizedBox(height: 16),
-                  GridView.count(
-                    crossAxisCount: 2,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 1.15,
-                    children: [
-                      _FlowCard(
-                        icon: Icons.wb_sunny,
-                        color: Colors.amber,
-                        title: 'Solar',
-                        big: _fv('pvInputPower'),
-                        rows: [
-                          ('Tensão PV', _fv('pvInputVoltage')),
-                          ('Geração', _fv('generationPower')),
-                        ],
-                      ),
-                      _FlowCard(
-                        icon: Icons.battery_charging_full,
-                        color: Colors.green,
-                        title: 'Bateria',
-                        big: _fv('batteryCapacity'),
-                        rows: [
-                          ('Tensão', _fv('batteryVoltage')),
-                          ('Carga', _fv('batteryChargingCurrent')),
-                          ('Descarga', _fv('batteryDischargeCurrent')),
-                          ('Estado', _fv('batState')),
-                        ],
-                      ),
-                      _FlowCard(
-                        icon: Icons.electrical_services,
-                        color: Colors.blueAccent,
-                        title: 'Rede',
-                        big: _fv('acInputVoltage'),
-                        rows: [
-                          ('Frequência', _fv('acInputFrequency')),
-                          ('Estado', _fv('gridState')),
-                          ('Injeção', _fv('feedInPower')),
-                        ],
-                      ),
-                      _FlowCard(
-                        icon: Icons.home,
-                        color: Colors.deepOrangeAccent,
-                        title: 'Carga',
-                        big: _fv('acOutputActivePower'),
-                        rows: [
-                          ('Uso', _fv('loadPercentage')),
-                          ('Saída', _fv('outputVoltage')),
-                          ('Frequência', _fv('outputFrequency')),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  _DetailsCard(fv: _fv),
-                ],
-              ),
-      ),
-    );
-  }
-}
-
-class _StatusBar extends StatelessWidget {
-  final bool online;
-  final String state;
-  final DateTime? updated;
-  const _StatusBar(
-      {required this.online, required this.state, required this.updated});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = updated;
-    final hhmm = t == null
-        ? ''
-        : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-    return Row(
-      children: [
-        Icon(Icons.circle, size: 12, color: online ? Colors.green : Colors.grey),
-        const SizedBox(width: 6),
-        Text(online ? 'Online' : 'Offline'),
-        const Spacer(),
-        Chip(label: Text(state), visualDensity: VisualDensity.compact),
-        if (hhmm.isNotEmpty) ...[
-          const SizedBox(width: 8),
-          Text('↻ $hhmm', style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ],
-    );
-  }
-}
-
-class _HeroPower extends StatelessWidget {
-  final String power;
-  final String? today;
-  final String? total;
-  const _HeroPower({required this.power, this.today, this.total});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-        child: Column(
-          children: [
-            Text('Gerando agora',
-                style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 4),
-            Text(power,
-                style: Theme.of(context)
-                    .textTheme
-                    .displaySmall
-                    ?.copyWith(fontWeight: FontWeight.bold, color: _seed)),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _kpi(context, 'Hoje', today, 'kWh'),
-                _kpi(context, 'Total', total, 'kWh'),
-              ],
-            ),
-          ],
         ),
       ),
     );
   }
 
-  Widget _kpi(BuildContext c, String label, String? value, String unit) {
-    return Column(
-      children: [
-        Text(value == null ? '--' : '$value $unit',
-            style: Theme.of(c)
-                .textTheme
-                .titleLarge
-                ?.copyWith(fontWeight: FontWeight.w600)),
-        Text(label, style: Theme.of(c).textTheme.bodySmall),
-      ],
-    );
-  }
-}
-
-class _FlowCard extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String big;
-  final List<(String, String)> rows;
-  const _FlowCard(
-      {required this.icon,
-      required this.color,
-      required this.title,
-      required this.big,
-      required this.rows});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: color, size: 20),
-                const SizedBox(width: 6),
-                Text(title,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600)),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(big,
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineSmall
-                    ?.copyWith(color: color, fontWeight: FontWeight.bold)),
-            const Spacer(),
-            ...rows.map((r) => Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(r.$1,
-                          style: Theme.of(context).textTheme.bodySmall),
-                      Text(r.$2,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                )),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DetailsCard extends StatelessWidget {
-  final String Function(String, {String fallback}) fv;
-  const _DetailsCard({required this.fv});
-
-  static const _items = <(String, String)>[
+  static const _detailItems = <(String, String)>[
     ('Modo de saída', 'outputSourcePriority'),
     ('Prioridade de carga', 'chargerSourcePriority'),
     ('Tipo de bateria', 'batteryType'),
     ('Corrente de carga máx.', 'maxTotalChargeCurrent'),
-    ('Tensão flutuação', 'floatChargingVoltage'),
+    ('Tensão de flutuação', 'floatChargingVoltage'),
     ('Tensão bulk', 'bulkChargingVoltage'),
     ('Potência aparente', 'outputApparentPower'),
-    ('Versão CPU', 'mainCPUVersion1'),
+    ('Versão da CPU', 'mainCPUVersion1'),
   ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Detalhes',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            ..._items.map((e) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(e.$1),
-                      Text(fv(e.$2),
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                )),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 extension<E> on List<E> {

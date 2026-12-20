@@ -377,79 +377,151 @@ def integrate_kwh(points, max_gap_ms=30 * 60 * 1000):
     return round(total, 3)
 
 
-_week_cache = {}  # "AAAA-MM-DD" -> (timestamp, resumo); dias fechados nao mudam
+# --------------------------------------------------------------------------
+# historico (geracao/consumo): cache em disco + busca por intervalo
+# --------------------------------------------------------------------------
+HIST_CACHE = os.path.join(HERE, ".history_cache.json")  # dias fechados (gitignored)
+HIST_CACHE_DAYS = 90      # retencao do cache
+HIST_PAGE = 1500          # count=5000 e recusado pela API (code 20101)
+HIST_MAX_PAGES = 20
+_hist_lock = threading.Lock()
+
+
+def _hist_cache_read():
+    try:
+        with open(HIST_CACHE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _hist_cache_write(cache):
+    tmp = HIST_CACHE + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, separators=(",", ":"))
+        os.replace(tmp, HIST_CACHE)
+    except Exception as e:
+        print(f"(aviso: nao consegui gravar o cache do historico: {e})")
+
+
+def _post_retry(path, body, tries=3):
+    """A API as vezes demora mais que o timeout: repete antes de desistir."""
+    last = None
+    for i in range(tries):
+        try:
+            return api_post(path, body)
+        except requests.exceptions.RequestException as e:
+            last = e
+            time.sleep(1 + i)
+    raise RuntimeError(f"histórico indisponível: {last}")
+
+
+def _fetch_range(dev_id, first, last):
+    """Busca as datas [first, last] numa requisicao de intervalo (paginada) e separa por dia.
+
+    O campo 'total' da resposta e o numero de PAGINAS, nao de registros.
+    Devolve {"AAAA-MM-DD": {"gen": [(ms, kW)], "load": [(ms, kW)]}}.
+    """
+    start = datetime(first.year, first.month, first.day, tzinfo=TZ)
+    end = (datetime(last.year, last.month, last.day, tzinfo=TZ)
+           + timedelta(days=1) - timedelta(seconds=1))
+    per = {}
+    page, total = 1, 1
+    while page <= total and page <= HIST_MAX_PAGES:
+        body = {"page": page, "count": HIST_PAGE, "deviceId": dev_id,
+                "fromTime": iso_offset(start), "toTime": iso_offset(end),
+                "orderByTimeAsc": True, "keys": HIST_KEYS}
+        j = _post_retry("/deviceState/attribute/keys/history", body)
+        if page == 1:
+            try:  # resposta crua da primeira pagina (debug)
+                with open(HISTORY_SAMPLE, "w", encoding="utf-8") as f:
+                    json.dump({"request": body, "response": j}, f, indent=1, ensure_ascii=False)
+            except Exception:
+                pass
+        if j.get("code") not in (0, 200):
+            raise RuntimeError(j.get("localMessage") or j.get("message") or "erro no histórico")
+        data = j.get("data")
+        total = 1
+        if isinstance(data, dict):
+            try:
+                total = max(1, int(data.get("total") or 1))
+            except (TypeError, ValueError):
+                total = 1
+        for key, pts in parse_history(data).items():
+            name = "gen" if key == KEY_GEN else "load"
+            for t, v in pts:
+                day = datetime.fromtimestamp(t / 1000, TZ).date().isoformat()
+                per.setdefault(day, {"gen": {}, "load": {}})[name][t] = v
+        page += 1
+    return {d: {k: sorted(m.items()) for k, m in v.items()} for d, v in per.items()}
+
+
+def _entry(day_iso, gen, load):
+    return {"date": day_iso, "gen": [[t, v] for t, v in gen], "load": [[t, v] for t, v in load],
+            "genKwh": integrate_kwh(gen), "loadKwh": integrate_kwh(load)}
+
+
+def history_days(days):
+    """Serie de cada dia (lista de datas), na mesma ordem.
+
+    Dias fechados (ate anteontem) saem do cache. Ontem e hoje sempre vem da API.
+    Os dias que faltam saem numa unica busca por intervalo.
+    """
+    today = datetime.now(TZ).date()
+    yest = today - timedelta(days=1)
+    oldest = today - timedelta(days=HIST_CACHE_DAYS)
+    with _hist_lock:  # uma busca por vez: evita duas gravacoes do cache ao mesmo tempo
+        _, dev_id = ensure_device()
+        cache_all = _hist_cache_read()
+        cache = cache_all.get(str(dev_id), {})
+        got, missing = {}, []
+        for d in days:
+            e = cache.get(d.isoformat())
+            if e is not None and d < yest and d >= oldest:
+                got[d.isoformat()] = e
+            else:
+                missing.append(d)
+        if missing:
+            series = _fetch_range(dev_id, min(missing), max(missing))
+            for d in missing:
+                key = d.isoformat()
+                s = series.get(key, {"gen": [], "load": []})
+                e = _entry(key, s["gen"], s["load"])
+                got[key] = e
+                # dia sem dado nenhum nao vai para o cache (pode ser inversor offline)
+                if d < yest and (s["gen"] or s["load"]):
+                    cache[key] = e
+            for k in [k for k in cache if k < oldest.isoformat()]:
+                del cache[k]
+            cache_all[str(dev_id)] = cache
+            _hist_cache_write(cache_all)
+    return [got[d.isoformat()] for d in days]
 
 
 def week_summary(end_str=None):
     """Geracao/consumo (kWh) dos 7 dias terminando em end_str (padrao: hoje)."""
-    from concurrent.futures import ThreadPoolExecutor
     today = datetime.now(TZ).date()
     end = min(date.fromisoformat(end_str), today) if end_str else today
     days = [end - timedelta(days=i) for i in range(6, -1, -1)]
-
-    def one(d):
-        key = d.isoformat()
-        c = _week_cache.get(key)
-        if c and (d < today or time.time() - c[0] < 300):
-            return c[1]
-        h = history_for(key, save_sample=False)
-        r = {"date": key, "genKwh": h.get("genKwh"), "loadKwh": h.get("loadKwh"),
-             "error": h.get("error")}
-        if not h.get("error"):
-            _week_cache[key] = (time.time(), r)
-        return r
-
-    with ThreadPoolExecutor(3) as ex:
-        res = list(ex.map(one, days))
-    return {"days": res, "today": today.isoformat()}
+    out = []
+    for d, e in zip(days, history_days(days)):
+        out.append({"date": d.isoformat(), "genKwh": e["genKwh"], "loadKwh": e["loadKwh"], "error": None})
+    return {"days": out, "today": today.isoformat()}
 
 
-def history_for(day_str, save_sample=True):
+def history_for(day_str):
+    """Um dia para o grafico (curva + totais)."""
     day = date.fromisoformat(day_str)
+    e = history_days([day])[0]
     start = datetime(day.year, day.month, day.day, tzinfo=TZ)
-    end = start + timedelta(days=1) - timedelta(seconds=1)
-    _, dev_id = ensure_device()
-
-    merged = {k: [] for k in HIST_KEYS}
-    page, count = 1, 1500
-    while page <= 6:
-        body = {"page": page, "count": count, "deviceId": dev_id,
-                "fromTime": iso_offset(start), "toTime": iso_offset(end),
-                "orderByTimeAsc": True, "keys": HIST_KEYS}
-        j = api_post("/deviceState/attribute/keys/history", body)
-        if page == 1 and save_sample:
-            try:
-                with open(HISTORY_SAMPLE, "w", encoding="utf-8") as f:
-                    json.dump({"request": body, "response": j}, f, indent=1,
-                              ensure_ascii=False)
-            except Exception:
-                pass
-        if j.get("code") not in (0, 200):
-            return {"error": j.get("localMessage") or j.get("message") or "erro no historico"}
-        data = j.get("data")
-        for k, pts in parse_history(data).items():
-            merged[k].extend(pts)
-        total = data.get("total") if isinstance(data, dict) else None
-        try:
-            more = total is not None and page * count < int(total)
-        except (TypeError, ValueError):
-            more = False
-        if not more:
-            break
-        page += 1
-
-    gen = sorted(dict(merged[KEY_GEN]).items())
-    load = sorted(dict(merged[KEY_LOAD]).items())
-    result = {
-        "date": day_str,
-        "dayStart": int(start.timestamp() * 1000),
-        "dayEnd": int((start + timedelta(days=1)).timestamp() * 1000),
-        "gen": gen,
-        "load": load,
-        "genKwh": integrate_kwh(gen),
-        "loadKwh": integrate_kwh(load),
-    }
-    if not gen and not load:
+    result = {"date": day_str,
+              "dayStart": int(start.timestamp() * 1000),
+              "dayEnd": int((start + timedelta(days=1)).timestamp() * 1000),
+              "gen": e["gen"], "load": e["load"],
+              "genKwh": e["genKwh"], "loadKwh": e["loadKwh"]}
+    if not e["gen"] and not e["load"]:
         result["hint"] = ("Nenhum ponto reconhecido. A resposta crua foi salva em "
                           "client/history_sample.json.")
     return result

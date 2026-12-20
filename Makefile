@@ -28,7 +28,7 @@ probe: ## Valida a API da nuvem Siseli
 	python $(PROBE)
 
 webdemo: ## Painel web local (sem Flutter, so Python)
-	python client/webtest.py
+	python3 client/webtest.py
 
 setup: ## Gera android+web e baixa dependencias
 	cd $(APP_DIR) && flutter create --platforms=android,web --project-name=amphere .

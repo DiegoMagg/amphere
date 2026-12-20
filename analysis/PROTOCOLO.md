@@ -86,6 +86,14 @@ Escrita / controle:
 `POST /deviceState/attribute/keys/history` body
 `{"page":1,"count":1500,"deviceId":..., "fromTime":"2026-12-09T00:00:00-03:00", "toTime":..., "orderByTimeAsc":true, "keys":["generationPower","acOutputActivePower"]}`.
 
+Testado com conta real (somente leitura):
+- **Intervalo de vários dias numa requisição funciona.** `fromTime`/`toTime` podem cobrir 7 dias.
+- **`data.total` é o número de páginas**, não de registros. 7 dias: `total=2` (1499 + 516 registros); 2 dias: `total=1`.
+- **`count=1500` funciona; `count=5000` retorna `code=20101` (Illegal arguments).**
+- Os kWh de cada dia separado do intervalo são **iguais** aos das requisições diárias (7/7 dias).
+- Intervalo de 7 dias: 2 requisições (~1,5 s). Um dia por requisição: 7 requisições (~7 s).
+- Houve timeouts de 30 s em algumas chamadas; a mesma consulta respondeu em ~1 s depois. Tratar como transitório com retry.
+
 ### Campos de dados (device/station)
 `producingPower, dailyProducedQuantity, totalProducedQuantity, monthlyProducedQuantity,`
 `yearlyProducedQuantity, dailyProducedTime, ratedPower, installedCapacity, energyIncomePrice,`

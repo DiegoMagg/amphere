@@ -1,6 +1,7 @@
 // Cliente da nuvem Siseli (app Sun House) — protocolo recuperado por engenharia
 // reversa. Veja analysis/PROTOCOLO.md. Login assinado (md5(hmac_sha256)), demais
 // chamadas usam o header IOT-Token.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
@@ -13,6 +14,13 @@ class ApiException implements Exception {
   @override
   String toString() => message;
 }
+
+/// Falha de rede/DNS/timeout (nao e credencial recusada pelo servidor).
+bool isNetworkError(Object e) =>
+    e is http.ClientException || e is TimeoutException;
+
+const _requestTimeout = Duration(seconds: 10);
+const _retryDelays = [Duration(seconds: 1), Duration(seconds: 3)];
 
 class SiseliApi {
   static const String base = 'https://solar.siseli.com/apis';
@@ -27,9 +35,27 @@ class SiseliApi {
   String? _pwdMd5;
 
   final _rnd = Random.secure();
-  final _client = http.Client();
+  http.Client _client = http.Client();
 
   bool get isLoggedIn => _accessToken != null;
+
+  /// Descarta a conexao atual (conexoes antigas podem ter morrido em segundo plano).
+  void resetHttp() {
+    _client.close();
+    _client = http.Client();
+  }
+
+  /// Repete a operacao em caso de falha de rede, com pequeno intervalo.
+  Future<T> _withRetry<T>(Future<T> Function() fn) async {
+    for (var i = 0;; i++) {
+      try {
+        return await fn();
+      } catch (e) {
+        if (!isNetworkError(e) || i >= _retryDelays.length) rethrow;
+        await Future.delayed(_retryDelays[i]);
+      }
+    }
+  }
 
   // ---- credenciais persistidas (para re-login automatico) ----
   Future<void> loadSaved() async {
@@ -57,7 +83,8 @@ class SiseliApi {
 
   // ---- assinatura ----
   String _nonce() =>
-      List.generate(32, (_) => _alphabet[_rnd.nextInt(_alphabet.length)]).join();
+      List.generate(32, (_) => _alphabet[_rnd.nextInt(_alphabet.length)])
+          .join();
 
   String _sign(Map<String, String> openHeaders) {
     final keys = openHeaders.keys.toList()..sort();
@@ -124,23 +151,28 @@ class SiseliApi {
       };
 
   Future<Map<String, dynamic>> _getJson(String path) async {
-    Future<http.Response> call() =>
-        _client.get(Uri.parse('$base$path'), headers: _authHeaders);
+    Future<http.Response> call() => _withRetry(() => _client
+        .get(Uri.parse('$base$path'), headers: _authHeaders)
+        .timeout(_requestTimeout));
     var r = await call();
     if (_isAuthError(r)) {
-      await loginSaved();
+      await _withRetry(loginSaved);
       r = await call();
     }
     return _decode(r);
   }
 
-  Future<Map<String, dynamic>> _postJson(String path, Object body) async {
+  /// [retry] = false para escritas (gravar de novo poderia repetir a acao).
+  Future<Map<String, dynamic>> _postJson(String path, Object body,
+      {bool retry = true}) async {
     final enc = utf8.encode(jsonEncode(body));
-    Future<http.Response> call() =>
-        _client.post(Uri.parse('$base$path'), headers: _authHeaders, body: enc);
+    Future<http.Response> send() => _client
+        .post(Uri.parse('$base$path'), headers: _authHeaders, body: enc)
+        .timeout(_requestTimeout);
+    Future<http.Response> call() => retry ? _withRetry(send) : send();
     var r = await call();
     if (_isAuthError(r)) {
-      await loginSaved();
+      await (retry ? _withRetry(loginSaved) : loginSaved());
       r = await call();
     }
     return _decode(r);
@@ -173,6 +205,53 @@ class SiseliApi {
     final j = await _getJson('/remote/device/state/latest?deviceId=$deviceId');
     final fields = j['data']?['fields'];
     return (fields is Map) ? Map<String, dynamic>.from(fields) : {};
+  }
+
+  /// Historico de atributos (geracao/consumo). Corpo igual ao de client/webtest.py: history_for.
+  Future<Map<String, dynamic>> deviceHistory(Map<String, dynamic> body) =>
+      _postJson('/deviceState/attribute/keys/history', body);
+
+  // ---- configuracao do inversor (mesmas rotas de client/webtest.py) ----
+  Future<List<Map<String, dynamic>>> configGroups(String deviceId) async {
+    final j = await _getJson(
+        '/device/query/attribute/group?deviceId=$deviceId&category=3');
+    final data = j['data'];
+    final raw = data is Map ? data['attributesGroups'] : data;
+    return raw is List ? raw.cast<Map<String, dynamic>>() : [];
+  }
+
+  /// Valores da nuvem (usados quando a leitura ao vivo falha).
+  Future<Map<String, dynamic>> configFields(String deviceId) async {
+    final j = await _getJson('/remote/device/state/latest?deviceId=$deviceId');
+    final fields = j['data']?['fields'];
+    return fields is Map ? Map<String, dynamic>.from(fields) : {};
+  }
+
+  /// Le um parametro do inversor ao vivo. Devolve (valor, texto) ou null.
+  Future<(dynamic, String?)?> configRead(String deviceId, String key) async {
+    final j = await _postJson('/remote/device/config/read?deviceId=$deviceId',
+        {'id': deviceId, 'key': key});
+    return _extractRead(j['data'], key);
+  }
+
+  /// Grava um parametro. Lanca ApiException se o inversor/nuvem recusar.
+  Future<void> configWrite(String deviceId, String key, Object value) async {
+    await _postJson('/remote/device/config/write?deviceId=$deviceId',
+        {'id': deviceId, 'key': key, 'value': value},
+        retry: false);
+  }
+
+  (dynamic, String?)? _extractRead(dynamic d, String key) {
+    if (d == null) return null;
+    if (d is! Map) return (d, '$d');
+    dynamic f = d[key];
+    if (f == null && d['fields'] is Map) f = (d['fields'] as Map)[key];
+    final src = f is Map ? f : (f != null ? null : d);
+    if (src == null) return (f, '$f');
+    final raw = src['value'];
+    final disp = src['valueDisplay'];
+    if (raw == null && disp == null) return null;
+    return (raw ?? disp, (disp ?? raw)?.toString());
   }
 
   List<Map<String, dynamic>> _listOf(dynamic data) {
