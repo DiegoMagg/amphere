@@ -282,8 +282,9 @@ class JkClient extends ChangeNotifier {
     var mayPublish = true;
     BmsSnapshot? pending;
 
-    void send(int command) =>
-        link.send(buildRequest(command)).catchError((_) => finish(_Outcome.failed));
+    void send(int command) => link
+        .send(buildRequest(command))
+        .catchError((_) => finish(_Outcome.failed));
 
     void publish(BmsSnapshot s) {
       snapshot = s;

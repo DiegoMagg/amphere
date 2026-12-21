@@ -3,7 +3,8 @@ import 'dart:typed_data';
 
 /// Le um arquivo de test/fixtures/jkbms (hexadecimal, `#` = comentario).
 List<Uint8List> jkFixture(String name) => [
-      for (final line in File('test/fixtures/jkbms/$name.hex').readAsLinesSync())
+      for (final line
+          in File('test/fixtures/jkbms/$name.hex').readAsLinesSync())
         if (line.isNotEmpty && !line.startsWith('#'))
           Uint8List.fromList([
             for (var i = 0; i < line.length; i += 2)

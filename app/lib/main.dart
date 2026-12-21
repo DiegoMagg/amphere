@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'bms/battery_screen.dart';
+import 'bms/bms_transport.dart';
+import 'bms/jk_client.dart';
 import 'config.dart';
 import 'history.dart';
 import 'house.dart';
@@ -10,6 +13,9 @@ import 'wordmark.dart';
 void main() => runApp(const AmphereApp());
 
 final api = SiseliApi();
+
+/// BMS da bateria (Bluetooth, sem nuvem).
+final bms = JkClient(BleBmsTransport(), PrefsBmsDeviceStore());
 
 class AmphereApp extends StatelessWidget {
   const AmphereApp({super.key});
@@ -191,6 +197,19 @@ class _LoginScreenState extends State<LoginScreen> {
                           : const Text('Entrar'),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  // a bateria e lida por Bluetooth: funciona sem conta e sem internet
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => BatteryScreen(
+                            client: bms, active: true, standalone: true),
+                      ),
+                    ),
+                    icon: const Icon(Icons.bluetooth, color: Colors.white70),
+                    label: const Text('Ver bateria por Bluetooth',
+                        style: TextStyle(color: Colors.white70)),
+                  ),
                 ],
               ),
             ),
@@ -266,7 +285,7 @@ class _DotsPainter extends CustomPainter {
   bool shouldRepaint(covariant _DotsPainter old) => false;
 }
 
-/// Casca do app: barra inferior (Inicio / Estatistica / Configuracao).
+/// Casca do app: barra inferior (Inicio / Estatistica / Bateria / Configuracao).
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
   @override
@@ -274,6 +293,7 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  static const _batteryTab = 2;
   int _index = 0;
   String? _deviceId;
   String? _error;
@@ -317,6 +337,8 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           const Dashboard(),
           _needDevice((id) => HistoryScreen(api: api, deviceId: id)),
+          // nao depende da nuvem; so conecta quando a aba esta visivel
+          BatteryScreen(client: bms, active: _index == _batteryTab),
           _needDevice(
               (id) => ConfigScreen(api: api, deviceId: id, onLogout: _logout)),
         ],
@@ -331,6 +353,7 @@ class _HomeShellState extends State<HomeShell> {
             items: const [
               (Icons.home_outlined, 'Início'),
               (Icons.insights_outlined, 'Estatística'),
+              (Icons.battery_std_outlined, 'Bateria'),
               (Icons.settings_outlined, 'Configuração'),
             ],
           ),

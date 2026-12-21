@@ -136,8 +136,9 @@ class BleBmsTransport implements BmsTransport {
     await UniversalBle.connect(id, timeout: const Duration(seconds: 15));
     try {
       final services = await UniversalBle.discoverServices(id);
-      final service = services.where(
-          (s) => BleUuidParser.compareStrings(s.uuid, _service)).firstOrNull;
+      final service = services
+          .where((s) => BleUuidParser.compareStrings(s.uuid, _service))
+          .firstOrNull;
       final char = service?.characteristics
           .where((c) => BleUuidParser.compareStrings(c.uuid, _characteristic))
           .firstOrNull;
@@ -195,9 +196,9 @@ class _BleLink implements BmsLink {
   Future<void> get closed => _closed.future;
 
   @override
-  Future<void> send(Uint8List data) => UniversalBle.write(
-      id, service, characteristic, data,
-      withoutResponse: true);
+  Future<void> send(Uint8List data) =>
+      UniversalBle.write(id, service, characteristic, data,
+          withoutResponse: true);
 
   @override
   Future<void> close() async {

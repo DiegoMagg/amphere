@@ -99,8 +99,13 @@ class KeyValueRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
         children: [
-          Text(label, style: const TextStyle(color: kMuted, fontSize: 15)),
-          const Spacer(),
+          // rotulo longo ou fonte grande: corta o rotulo, nunca o valor
+          Expanded(
+            child: Text(label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: kMuted, fontSize: 15)),
+          ),
+          const SizedBox(width: 12),
           Text(value,
               style:
                   const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
@@ -199,6 +204,8 @@ class StickyBarDelegate extends SliverPersistentHeaderDelegate {
                           fontSize: 22, fontWeight: FontWeight.w600)),
                   if (status != null)
                     Text(status!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: kMuted, fontSize: 13)),
                   if (bottom != null) bottom!,
                 ],
@@ -251,10 +258,12 @@ class _AccordionState extends State<Accordion> {
               children: [
                 Icon(_open ? Icons.arrow_drop_up : Icons.arrow_drop_down),
                 const SizedBox(width: 2),
-                Text(widget.title,
-                    style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.w400)),
-                const Spacer(),
+                Expanded(
+                  child: Text(widget.title,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w400)),
+                ),
                 if (widget.trailing != null)
                   Text(widget.trailing!, style: const TextStyle(fontSize: 16)),
               ],
