@@ -92,6 +92,9 @@ class JkClient extends ChangeNotifier {
   String? message;
   BmsSnapshot? snapshot;
   BmsInfo? info;
+
+  /// Configuracoes, enviadas pela BMS uma vez por conexao.
+  BmsSettings? settings;
   DateTime? lastReading;
   SavedBms? current;
   List<SavedBms> devices = [];
@@ -133,6 +136,7 @@ class JkClient extends ChangeNotifier {
     if (snapshot != null && info?.name != device.name) {
       snapshot = null;
       info = null;
+      settings = null;
       lastReading = null;
     }
     _previous = _previous.then((_) => _session(device, run));
@@ -151,6 +155,7 @@ class JkClient extends ChangeNotifier {
       current = null;
       snapshot = null;
       info = null;
+      settings = null;
     }
     devices = devices.where((d) => d.id != id).toList();
     await store.save(devices);
@@ -308,6 +313,9 @@ class JkClient extends ChangeNotifier {
         }
         _remember(SavedBms(device.id, i.name.isEmpty ? device.name : i.name));
         send(kCmdCells);
+      } else if (frame[4] == kFrameSettings && gotInfo) {
+        settings = BmsSettings.decode(frame);
+        _notify();
       } else if (frame[4] == kFrameCells && gotInfo) {
         final s = BmsSnapshot.decode(frame);
         gotData = true;

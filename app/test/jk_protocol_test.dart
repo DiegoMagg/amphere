@@ -8,6 +8,7 @@ import 'jk_fixtures.dart';
 void main() {
   final cells = jkFixture('cell_info');
   final info = jkFixture('device_info').single;
+  final settings = jkFixture('settings').single;
   final notifications = jkFixture('cell_info_notifications');
 
   List<Uint8List> feed(Iterable<List<int>> chunks) {
@@ -85,6 +86,46 @@ void main() {
     expect((s.charging, s.discharging, s.balancing), (true, true, false));
     expect(s.alarms, isEmpty);
     expect((s.highest, s.lowest), (0, 4));
+  });
+
+  test('detalhes, iguais a tela Status do app JK', () {
+    final s = BmsSnapshot.decode(cells[2]);
+    expect(s.averageMv, 3332);
+    expect(s.balanceCurrent, 0);
+    expect(s.wireMilliOhm, [73, 47, 46, 46, 48, 49, 48, 48]);
+    expect(s.suspectWires, [0], reason: 'fio 1 bem acima dos outros');
+    expect(s.cycleAh, closeTo(511.5, 0.1));
+    expect(s.sleepCountdown, 86400);
+    expect(s.logCount, greaterThan(65000));
+    expect(formatUptime(s.uptime), startsWith('1 ano, 4 meses e 28 dias'));
+  });
+
+  test('tempo ligado em portugues', () {
+    expect(formatUptime(3 * 3600), '3 horas');
+    expect(formatUptime(86400 + 3600), '1 dia e 1 hora');
+    expect(formatUptime(40 * 86400), '1 mês e 10 dias');
+    expect(formatUptime(365 * 86400), '1 ano');
+  });
+
+  test('configuracoes, iguais a aba Settings do app JK', () {
+    final c = BmsSettings.decode(settings);
+    expect((c.cellCount, c.capacityAh, c.address), (8, 105, 1));
+    expect((c.chargeOn, c.dischargeOn, c.balancerOn), (true, true, true));
+    expect((c.smartSleep, c.displayAlwaysOn, c.tempSensorsDisabled),
+        (false, false, false));
+    expect((c.cellOvp, c.cellOvpRecover, c.soc100Voltage), (3.6, 3.5, 3.55));
+    expect((c.cellUvp, c.cellUvpRecover, c.soc0Voltage), (2.6, 2.65, 2.62));
+    expect(c.powerOffVoltage, 2.5);
+    expect((c.maxCharge, c.chargeOcpDelay, c.chargeOcpRecover), (100, 10, 120));
+    expect((c.maxDischarge, c.dischargeOcpDelay, c.dischargeOcpRecover),
+        (100, 30, 60));
+    expect((c.shortDelayUs, c.shortRecover), (1500, 60));
+    expect((c.chargeOtp, c.chargeOtpRecover), (70, 60));
+    expect((c.chargeUtp, c.chargeUtpRecover), (-20, -10));
+    expect((c.dischargeOtp, c.dischargeOtpRecover), (65, 55));
+    expect(c.mosOtp, 100);
+    expect((c.balanceDelta, c.balanceStart, c.maxBalance), (0.02, 3.3, 2));
+    expect((c.sleepVoltage, c.sleepHours), (2.8, 24));
   });
 
   test('corrente negativa e temperatura abaixo de zero', () {

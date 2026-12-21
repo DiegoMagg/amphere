@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'battery_details.dart';
 import 'jk_client.dart';
 import 'jk_protocol.dart';
 
@@ -326,13 +327,14 @@ class _BatteryScreenState extends State<BatteryScreen>
       ),
       const Padding(
         padding: EdgeInsets.only(top: 6),
-        child: Text('Corrente e potência ainda não conferidas com o app JK.',
+        child: Text('Corrente conferida em descarga leve; em carga, ainda não.',
             style: TextStyle(color: kMuted, fontSize: 12)),
       ),
-      if (s.alarms.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        _notice(s.alarms.join('\n'), alarm: true),
-      ],
+      const SizedBox(height: 12),
+      if (s.alarms.isNotEmpty)
+        _notice(s.alarms.join('\n'), alarm: true)
+      else
+        _health(batteryWarnings(s, _c.settings).length),
       const SizedBox(height: 16),
       _cellsCard(s),
       const SizedBox(height: 12),
@@ -379,16 +381,53 @@ class _BatteryScreenState extends State<BatteryScreen>
           ],
         ),
       ),
-      const SizedBox(height: 12),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          TextButton(
-              onPressed: _c.disconnect, child: const Text('Desconectar')),
-        ],
+      const SizedBox(height: 16),
+      FilledButton.icon(
+        onPressed: _openDetails,
+        icon: const Icon(Icons.tune),
+        label: const Text('Detalhes e configurações'),
+      ),
+      const SizedBox(height: 4),
+      Center(
+        child: TextButton(
+            onPressed: _c.disconnect, child: const Text('Desconectar')),
       ),
     ];
   }
+
+  void _openDetails() => Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => BatteryDetailsScreen(client: _c)));
+
+  /// Sem alarmes: "funcionando normalmente", ou quantos avisos ha nos detalhes.
+  Widget _health(int warnings) => InkWell(
+        onTap: warnings > 0 ? _openDetails : null,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: warnings > 0 ? const Color(0xFFFFF4D6) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                  warnings > 0
+                      ? Icons.warning_amber_rounded
+                      : Icons.verified_outlined,
+                  size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(warnings == 0
+                    ? 'Sem alarmes. Funcionando normalmente.'
+                    : 'Sem alarmes, mas há '
+                        '${warnings == 1 ? '1 ponto' : '$warnings pontos'} '
+                        'de atenção. Toque para ver.'),
+              ),
+            ],
+          ),
+        ),
+      );
 
   String _onOff(bool on) => on ? 'Ligada' : 'Desligada';
   String _temp(double? t) => t == null ? 'Sem sensor' : '${_n(t)} °C';

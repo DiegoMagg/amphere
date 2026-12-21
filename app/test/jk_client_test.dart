@@ -36,6 +36,7 @@ void main() {
       expect(c.state, BmsState.connected);
       expect(c.snapshot!.soc, 100);
       expect(c.info!.model, 'JK_B2A8S20P');
+      expect(c.settings!.capacityAh, 105);
       expect(store.saved.single.name, 'BPack AUX');
       expectReadOnly();
       c.dispose();

@@ -172,6 +172,25 @@ class BmsSnapshot {
   final bool discharging;
   final bool balancing;
   final int alarmBits;
+  final int averageMv;
+
+  /// Corrente do balanceador ativo (A).
+  final double balanceCurrent;
+
+  /// Resistencia do fio de balanceamento de cada celula (mOhm).
+  final List<int> wireMilliOhm;
+
+  /// Carga acumulada ao longo da vida (Ah).
+  final double cycleAh;
+
+  /// Tempo ligado (s).
+  final int uptime;
+
+  /// Registros guardados no historico da BMS.
+  final int logCount;
+
+  /// Contagem para o repouso inteligente (s).
+  final int sleepCountdown;
 
   const BmsSnapshot({
     required this.cellsMv,
@@ -190,6 +209,13 @@ class BmsSnapshot {
     required this.discharging,
     required this.balancing,
     required this.alarmBits,
+    this.averageMv = 0,
+    this.balanceCurrent = 0,
+    this.wireMilliOhm = const [],
+    this.cycleAh = 0,
+    this.uptime = 0,
+    this.logCount = 0,
+    this.sleepCountdown = 0,
   });
 
   factory BmsSnapshot.decode(Uint8List frame) {
@@ -202,11 +228,19 @@ class BmsSnapshot {
     }
 
     final present = u32(70);
+    final cells = [
+      for (var i = 0; i < 32; i++)
+        if (present & (1 << i) != 0) i
+    ];
     return BmsSnapshot(
-      cellsMv: [
-        for (var i = 0; i < 32; i++)
-          if (present & (1 << i) != 0) u16(6 + 2 * i)
-      ],
+      cellsMv: [for (final i in cells) u16(6 + 2 * i)],
+      wireMilliOhm: [for (final i in cells) u16(80 + 2 * i)],
+      averageMv: u16(74),
+      balanceCurrent: d.getInt16(170, Endian.little) / 1000,
+      cycleAh: u32(186) / 1000,
+      uptime: u32(194),
+      logCount: u32(266),
+      sleepCountdown: u32(270),
       deltaMv: u16(76),
       voltage: u32(150) / 1000,
       current: d.getInt32(158, Endian.little) / 1000,
@@ -242,4 +276,138 @@ class BmsSnapshot {
     }
     return best;
   }
+
+  /// Fios com resistencia bem acima da mediana (mau contato provavel).
+  List<int> get suspectWires {
+    if (wireMilliOhm.length < 3) return const [];
+    final sorted = [...wireMilliOhm]..sort();
+    final median = sorted[sorted.length ~/ 2];
+    if (median <= 0) return const [];
+    return [
+      for (var i = 0; i < wireMilliOhm.length; i++)
+        if (wireMilliOhm[i] >= median * 1.3 && wireMilliOhm[i] - median >= 10) i
+    ];
+  }
+}
+
+/// Configuracoes gravadas na BMS (quadro 0x01). Somente leitura.
+/// Tensoes em V por celula, correntes em A, temperaturas em C, tempos em s.
+class BmsSettings {
+  final double sleepVoltage, cellUvp, cellUvpRecover, cellOvp, cellOvpRecover;
+  final double balanceDelta, soc100Voltage, soc0Voltage, powerOffVoltage;
+  final double maxCharge, maxDischarge, maxBalance, balanceStart;
+  final int chargeOcpDelay, chargeOcpRecover, dischargeOcpDelay;
+  final int dischargeOcpRecover, shortRecover, shortDelayUs;
+  final double chargeOtp, chargeOtpRecover, dischargeOtp, dischargeOtpRecover;
+  final double chargeUtp, chargeUtpRecover, mosOtp, mosOtpRecover;
+  final int cellCount, address, sleepHours;
+  final double capacityAh;
+  final bool chargeOn, dischargeOn, balancerOn;
+  final bool smartSleep, displayAlwaysOn, tempSensorsDisabled;
+
+  const BmsSettings({
+    required this.sleepVoltage,
+    required this.cellUvp,
+    required this.cellUvpRecover,
+    required this.cellOvp,
+    required this.cellOvpRecover,
+    required this.balanceDelta,
+    required this.soc100Voltage,
+    required this.soc0Voltage,
+    required this.powerOffVoltage,
+    required this.maxCharge,
+    required this.maxDischarge,
+    required this.maxBalance,
+    required this.balanceStart,
+    required this.chargeOcpDelay,
+    required this.chargeOcpRecover,
+    required this.dischargeOcpDelay,
+    required this.dischargeOcpRecover,
+    required this.shortRecover,
+    required this.shortDelayUs,
+    required this.chargeOtp,
+    required this.chargeOtpRecover,
+    required this.dischargeOtp,
+    required this.dischargeOtpRecover,
+    required this.chargeUtp,
+    required this.chargeUtpRecover,
+    required this.mosOtp,
+    required this.mosOtpRecover,
+    required this.cellCount,
+    required this.address,
+    required this.sleepHours,
+    required this.capacityAh,
+    required this.chargeOn,
+    required this.dischargeOn,
+    required this.balancerOn,
+    required this.smartSleep,
+    required this.displayAlwaysOn,
+    required this.tempSensorsDisabled,
+  });
+
+  factory BmsSettings.decode(Uint8List frame) {
+    final d = _open(frame, kFrameSettings);
+    int i32(int o) => d.getInt32(o, Endian.little);
+    double v(int o) => i32(o) / 1000;
+    double t(int o) => i32(o) / 10;
+    final flags = d.getUint16(282, Endian.little);
+    return BmsSettings(
+      sleepVoltage: v(6),
+      cellUvp: v(10),
+      cellUvpRecover: v(14),
+      cellOvp: v(18),
+      cellOvpRecover: v(22),
+      balanceDelta: v(26),
+      soc100Voltage: v(30),
+      soc0Voltage: v(34),
+      powerOffVoltage: v(46),
+      maxCharge: v(50),
+      chargeOcpDelay: i32(54),
+      chargeOcpRecover: i32(58),
+      maxDischarge: v(62),
+      dischargeOcpDelay: i32(66),
+      dischargeOcpRecover: i32(70),
+      shortRecover: i32(74),
+      maxBalance: v(78),
+      chargeOtp: t(82),
+      chargeOtpRecover: t(86),
+      dischargeOtp: t(90),
+      dischargeOtpRecover: t(94),
+      chargeUtp: t(98),
+      chargeUtpRecover: t(102),
+      mosOtp: t(106),
+      mosOtpRecover: t(110),
+      cellCount: frame[114],
+      chargeOn: frame[118] != 0,
+      dischargeOn: frame[122] != 0,
+      balancerOn: frame[126] != 0,
+      capacityAh: v(130),
+      shortDelayUs: i32(134),
+      balanceStart: v(138),
+      address: i32(270),
+      tempSensorsDisabled: flags & 0x02 != 0,
+      displayAlwaysOn: flags & 0x10 != 0,
+      smartSleep: flags & 0x40 != 0,
+      sleepHours: frame[286],
+    );
+  }
+}
+
+/// "1 ano, 4 meses e 28 dias" (meses de 30 dias, como no app JK).
+String formatUptime(int seconds) {
+  var days = seconds ~/ 86400;
+  final years = days ~/ 365;
+  days -= years * 365;
+  final months = days ~/ 30;
+  days -= months * 30;
+  final hours = (seconds % 86400) ~/ 3600;
+  String n(int v, String one, String many) => '$v ${v == 1 ? one : many}';
+  final parts = [
+    if (years > 0) n(years, 'ano', 'anos'),
+    if (months > 0) n(months, 'mês', 'meses'),
+    if (days > 0) n(days, 'dia', 'dias'),
+    if (years == 0 && months == 0) n(hours, 'hora', 'horas'),
+  ];
+  if (parts.length == 1) return parts.single;
+  return '${parts.sublist(0, parts.length - 1).join(', ')} e ${parts.last}';
 }
