@@ -95,7 +95,7 @@ Estados: `desligado` · `semPermissao` · `procurando` · `conectando` · `conec
 ## Passo 5 — Teste no POCO, com a `BPack AUX` ao lado
 
 - [x] Conectar com o app JK fechado: as 3 BMS (`BPack AUX`, `BPack 1`, `BPack 2`) conectaram de primeira.
-- [ ] Comparar os números com os do app JK.
+- [x] Comparar os números com os do app JK: iguais nos prints das abas Home, Status e Settings.
 - [ ] 10 min recebendo dados sem cair.
 - [ ] Sair e voltar ao app; desligar e ligar o Bluetooth; afastar e aproximar o celular.
 - [ ] App JK aberto primeiro: a mensagem de "não encontrada" aparece.

@@ -74,7 +74,7 @@ Cada quadro chega em 4 notificações: **128 + 22 + 128 + 22**. Remontagem:
 | 74 | u16 | média das células | mV | ✅ |
 | 76 | u16 | diferença entre células | mV | ✅ pode divergir ~1–2 mV do máx − mín |
 | 78, 79 | u8 | célula maior / menor (começa em 0) | — | ✅ |
-| 80 + 2·i | u16 | resistência do cabo de balanceamento | mΩ | 🟡 valores plausíveis (46–73) |
+| 80 + 2·i | u16 | resistência do cabo de balanceamento | mΩ | ✅ igual à tela Status do app JK |
 | 144 | i16 | temperatura dos MOSFETs | 0,1 °C | ✅ |
 | 150 | u32 | tensão total | mV | ✅ |
 | 154 | u32 | potência (sem sinal) | mW | ✅ em descarga bate com tensão × corrente; pode atrasar um quadro |
@@ -94,6 +94,12 @@ Cada quadro chega em 4 notificações: **128 + 22 + 128 + 22**. Remontagem:
 | 214 | u8 | máscara de sensores de temperatura | bits | ✅ bit 0 MOS, 1 T1, 2 T2 |
 | 234 | u16 | tensão total (segunda medida) | 10 mV | ✅ |
 | 262 | u32 | relógio da BMS | s | ✅ época = 2020-01-01 00:00 em UTC+8 |
+| 266 | u32 | nº de registros no histórico | — | ✅ "Details Log" no app JK (65.803) |
+| 270 | u32 | contagem para o repouso | s | ✅ "Sleep Timer" (86.400) |
+
+Conferido com os prints do app JK (2026-12-21, `BPack AUX`): tensões, médias, diferença, carga
+restante, ciclos, carga acumulada (511,5 Ah), MOSFET 30,4 °C, T1/T2 ausentes. O app JK mostra
+"High Temp 0,0 °C" quando não há sensores; o Amphere mostra "Sem sensor".
 
 Cuidado: nos bytes 256 e 258 (T4/T5) nossa BMS envia `0`, embora a máscara marque presença. Só
 existem no software ≥ 14. **Não exibir**, senão aparece um falso 0,0 °C.
@@ -116,7 +122,7 @@ configuração) e o número de série (86). O app não deve ler, registrar nem m
 
 ### Tipo `0x01` — configurações
 
-Todos u32/i32. Valores atuais da nossa BMS:
+Todos u32/i32. Valores atuais da nossa BMS (✅ todos iguais à aba Settings do app JK):
 
 | Byte | Campo | Valor | Byte | Campo | Valor |
 |---|---|---|---|---|---|
