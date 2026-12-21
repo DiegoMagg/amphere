@@ -31,6 +31,13 @@ Pendências para habilitar o modo local:
       (o mapa vive no servidor, não no app).
 - [ ] Alternativa: falar Modbus RTU direto com o inversor ECO-LV, contornando o dongle.
 
+## Fase 3 — BMS JK das baterias (BLE)
+Plano detalhado em `PLANO_JKBMS.md`.
+- [x] Fase 0: modelo/firmware e tráfego BLE capturados (`analysis/JKBMS_PROTOCOLO.md`); falta captura
+      com a bateria carregando/descarregando.
+- [ ] Fases 1–3: protocolo em Dart, conexão BLE e tela da bateria (somente leitura).
+- [ ] Fases 4–5: juntar com os dados do inversor; configurações da BMS (opcional).
+
 ## Hardware
 - Dongle: **Solar Plug-RWB1-04**, ID `603115386` (provável `dtuId`), QR de pareamento `940347505089`.
 - Inversor: **ECO-LV 3.6KW PLUS** (híbrido 24 V, 3600 W, PV 500 V/120 A). Modbus RTU por trás do dongle.
