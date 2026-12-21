@@ -30,20 +30,20 @@ O `universal_ble` só aparece em `bms_transport.dart`: trocar de biblioteca não
 
 ## Passo 1 — Protocolo
 
-- [ ] `buildRequest(cmd)`: aceita **apenas** `0x96` e `0x97`; qualquer outro comando lança erro.
-- [ ] `JkFrameAssembler.add(bytes)`: devolve os quadros completos com CRC válido.
-- [ ] `BmsInfo` (tipo 3): modelo, hardware, software, nome. Senhas e série não são decodificadas.
-- [ ] `BmsSnapshot` (tipo 2): células, diferença, tensão, corrente, SOC, carga restante, capacidade,
+- [x] `buildRequest(cmd)`: aceita **apenas** `0x96` e `0x97`; qualquer outro comando lança erro.
+- [x] `JkFrameAssembler.add(bytes)`: devolve os quadros completos com CRC válido.
+- [x] `BmsInfo` (tipo 3): modelo, hardware, software, nome. Senhas e série não são decodificadas.
+- [x] `BmsSnapshot` (tipo 2): células, diferença, tensão, corrente, SOC, carga restante, capacidade,
       ciclos, temperatura dos MOSFETs, chaves e alarmes. Sensor ausente = `null`.
-- [ ] Testes: quadros inteiros; fragmentação real (128 + 22 + 128 + 22); fragmentos de 20 bytes; quadro
+- [x] Testes: quadros inteiros; fragmentação real (128 + 22 + 128 + 22); fragmentos de 20 bytes; quadro
       cortado; CRC errado; lixo antes do cabeçalho; confirmação `C8` entre quadros.
 
 **Pronto quando:** os testes dão 8 células, 105 Ah, SOC 100 % e ~26,65 V.
 
 ## Passo 2 — Bluetooth
 
-- [ ] `universal_ble: ^3.5.1` (BSD-3; pede Android 5+, o app já exige 7+).
-- [ ] `AndroidManifest.xml`:
+- [x] `universal_ble: ^3.5.1` (BSD-3; pede Android 5+, o app já exige 7+).
+- [x] `AndroidManifest.xml`:
 
 ```xml
 <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
@@ -55,10 +55,10 @@ O `universal_ble` só aparece em `bms_transport.dart`: trocar de biblioteca não
 ```
 
   `BLUETOOTH` e `BLUETOOTH_ADMIN` (Android ≤ 11) já vêm do pacote.
-- [ ] Permissão com `requestPermissions(withAndroidFineLocation: false)`, só ao tocar em "Procurar bateria".
-- [ ] Procurar pelo serviço `FFE0` por até 15 s e confirmar no código o fabricante `0x0B65`.
+- [x] Permissão com `requestPermissions(withAndroidFineLocation: false)`, só ao tocar em "Procurar bateria".
+- [x] Procurar pelo serviço `FFE0` por até 15 s e confirmar no código o fabricante `0x0B65`.
       `FFE0` sozinho não basta: é um serviço genérico, usado por outros aparelhos.
-- [ ] Parar a procura antes de conectar.
+- [x] Parar a procura antes de conectar.
 
 ## Passo 3 — Cliente
 
@@ -74,23 +74,23 @@ Sequência, igual à do app oficial, mas sem acertar o relógio (que é uma grav
 Estados: `desligado` · `semPermissao` · `procurando` · `conectando` · `conectada` · `semSinal` ·
 `naoSuportada` · `erro`.
 
-- [ ] 5 s sem quadro: reenviar `0x96`. 10 s: desconectar e reconectar, esperando 2, 5, 15 e 30 s.
-- [ ] Segundo plano ou outra aba: desconectar. Volta: reconectar à última BMS.
-- [ ] Desconexão pedida pelo usuário não reconecta sozinha.
-- [ ] Lembrar endereço e nome em `shared_preferences`, em lista (pode haver mais de uma BMS).
-- [ ] Testes com transporte falso: sequência correta, silêncio, queda, software antigo e garantia de que
+- [x] 5 s sem quadro: reenviar `0x96`. 10 s: desconectar e reconectar, esperando 2, 5, 15 e 30 s.
+- [x] Segundo plano ou outra aba: desconectar. Volta: reconectar à última BMS.
+- [x] Desconexão pedida pelo usuário não reconecta sozinha.
+- [x] Lembrar endereço e nome em `shared_preferences`, em lista (pode haver mais de uma BMS).
+- [x] Testes com transporte falso: sequência correta, silêncio, queda, software antigo e garantia de que
       **só `0x97` e `0x96`** são enviados.
 
 ## Passo 4 — Tela mínima
 
-- [ ] Aba **Bateria** em `HomeShell`, fora do `_needDevice`. A `IndexedStack` cria todas as abas ao abrir,
+- [x] Aba **Bateria** em `HomeShell`, fora do `_needDevice`. A `IndexedStack` cria todas as abas ao abrir,
       então a tela recebe `active` e só conecta quando está visível.
 - [ ] Conferir se a barra inferior comporta 4 itens no POCO.
-- [ ] Atalho na tela de login: "Ver bateria por Bluetooth".
-- [ ] Sem BMS salva: botão "Procurar bateria" e lista com nome e sinal.
-- [ ] Conectada: SOC, tensão, diferença, células, temperatura dos MOSFETs e hora da leitura.
+- [x] Atalho na tela de login: "Ver bateria por Bluetooth".
+- [x] Sem BMS salva: botão "Procurar bateria" e lista com nome e sinal.
+- [x] Conectada: SOC, tensão, diferença, células, temperatura dos MOSFETs e hora da leitura.
       Corrente marcada como "não validada".
-- [ ] BMS não encontrada: "Aproxime o celular e feche o app JK BMS em outros aparelhos".
+- [x] BMS não encontrada: "Aproxime o celular e feche o app JK BMS em outros aparelhos".
 
 ## Passo 5 — Teste no POCO, com a `BPack AUX` ao lado
 
@@ -100,6 +100,8 @@ Estados: `desligado` · `semPermissao` · `procurando` · `conectando` · `conec
 - [ ] App JK aberto primeiro: a mensagem de "não encontrada" aparece.
 - [ ] Modo avião com Bluetooth ligado: a tela funciona sem internet e sem login.
 - [ ] Log HCI: confirmar que o Amphere só enviou `0x97` e `0x96`.
+
+Passos 1 a 4: implementados e testados sem Bluetooth (46 testes). Os testes de tela rodam em 393 × 873 (POCO) e 320 × 640.
 
 **A branch está pronta quando:** `flutter analyze` e `flutter test` passam e o Passo 5 está completo.
 
