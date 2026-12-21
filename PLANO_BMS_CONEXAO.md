@@ -94,12 +94,15 @@ Estados: `desligado` · `semPermissao` · `procurando` · `conectando` · `conec
 
 ## Passo 5 — Teste no POCO, com a `BPack AUX` ao lado
 
-- [ ] Conectar com o app JK fechado; comparar os números com os do app JK em seguida.
+- [x] Conectar com o app JK fechado: as 3 BMS (`BPack AUX`, `BPack 1`, `BPack 2`) conectaram de primeira.
+- [ ] Comparar os números com os do app JK.
 - [ ] 10 min recebendo dados sem cair.
 - [ ] Sair e voltar ao app; desligar e ligar o Bluetooth; afastar e aproximar o celular.
 - [ ] App JK aberto primeiro: a mensagem de "não encontrada" aparece.
 - [ ] Modo avião com Bluetooth ligado: a tela funciona sem internet e sem login.
-- [ ] Log HCI: confirmar que o Amphere só enviou `0x97` e `0x96`.
+- [x] Log HCI: o Amphere só ativou as notificações e enviou `0x97` e `0x96`, nas 3 BMS. Nenhuma gravação.
+- [ ] Investigar 3 conexões de ~5 s sem nenhum envio (19:02:51, 19:03:56, 19:04:56), que caíram antes
+      de ativar as notificações. Não dá para saber de qual BMS; pode ser a bateria saindo do alcance.
 
 Passos 1 a 4: implementados e testados sem Bluetooth (46 testes). Os testes de tela rodam em 393 × 873 (POCO) e 320 × 640.
 

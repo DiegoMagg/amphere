@@ -17,7 +17,14 @@ Legenda: ✅ conferido na captura · 🟡 mapa da comunidade, ainda sem prova no
 | Bateria | 8 células, 105 Ah |
 | Anúncio | serviços `FFE0` e `FEE7`; fabricante `0x0B65`, com o endereço MAC no conteúdo |
 
-Foi a única BMS JK anunciando durante a captura. Uma BMS conectada a outro celular não seria vista.
+Outras duas BMS lidas pelo Amphere em 2026-12-21, ambas descarregando (~0,2–0,4 A), ambas JK02_32S:
+
+| Nome | Modelo | Hardware / software | Bateria | Sensores T1/T2 |
+|---|---|---|---|---|
+| `BPack 1` | `JK_B1A8S10P` | `15H` / `15.41` | 8 células, 100 Ah | presentes (~33 °C) |
+| `BPack 2` | `JK_B1A8S10P` | `15H` / `15.38` | 8 células, 100 Ah | presentes (~34 °C) |
+
+Com software ≥ 14 os bytes 256/258 (T4/T5) passam a existir; o Amphere ainda não os mostra.
 
 ## Conexão ✅
 
@@ -70,8 +77,8 @@ Cada quadro chega em 4 notificações: **128 + 22 + 128 + 22**. Remontagem:
 | 80 + 2·i | u16 | resistência do cabo de balanceamento | mΩ | 🟡 valores plausíveis (46–73) |
 | 144 | i16 | temperatura dos MOSFETs | 0,1 °C | ✅ |
 | 150 | u32 | tensão total | mV | ✅ |
-| 154 | u32 | potência (sem sinal) | mW | 🟡 captura só com 0 |
-| 158 | i32 | corrente | mA | 🟡 captura só com 0; comunidade: positivo = carga |
+| 154 | u32 | potência (sem sinal) | mW | ✅ em descarga bate com tensão × corrente; pode atrasar um quadro |
+| 158 | i32 | corrente | mA | ✅ **negativo = descarga** (a carga restante cai junto); carga ainda não vista |
 | 162, 164 | i16 | sensores T1 / T2 | 0,1 °C | ✅ `-2000` = sensor ausente |
 | 166 | u32 | alarmes | bits | 🟡 captura só com 0 |
 | 170 | i16 | corrente de balanceamento | mA | 🟡 captura só com 0 |
@@ -142,6 +149,6 @@ Em `app/test/fixtures/jkbms/` (hexadecimal; linhas com `#` são comentários):
 
 ## Falta confirmar
 
-- Corrente, potência e sinal: capturar uma vez carregando e uma vez descarregando.
+- Corrente com a bateria **carregando** e com correntes altas (só vimos descarga de até 0,4 A).
 - Comparar os números com a tela do app JK.
 - Alarmes e balanceamento em atividade: dependem de o evento acontecer.
