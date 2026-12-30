@@ -1,13 +1,21 @@
-// Aba Bateria: dados da BMS JK lidos por Bluetooth, sem nuvem e sem login.
+// Aba Bateria: dados da BMS JK por Bluetooth (perto, sem internet) ou pela
+// internet (leituras do ESP32 no EMQX).
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import 'battery_details.dart';
 import 'jk_client.dart';
 import 'jk_protocol.dart';
+import 'remote_battery_view.dart';
+import 'remote_bms.dart';
+
+enum BatterySource { internet, bluetooth }
 
 class BatteryScreen extends StatefulWidget {
   final JkClient client;
+
+  /// Leituras pela internet. Sem ele, a tela e so Bluetooth.
+  final RemoteBmsClient? remote;
 
   /// A tela esta visivel. So conecta quando ativa e com o app em primeiro plano.
   final bool active;
@@ -19,6 +27,7 @@ class BatteryScreen extends StatefulWidget {
     super.key,
     required this.client,
     required this.active,
+    this.remote,
     this.standalone = false,
   });
 
@@ -29,8 +38,12 @@ class BatteryScreen extends StatefulWidget {
 class _BatteryScreenState extends State<BatteryScreen>
     with WidgetsBindingObserver {
   bool _foreground = true;
+  late BatterySource _source =
+      widget.remote == null ? BatterySource.bluetooth : BatterySource.internet;
 
   JkClient get _c => widget.client;
+  RemoteBmsClient? get _r => widget.remote;
+  bool get _internet => _r != null && _source == BatterySource.internet;
 
   @override
   void initState() {
@@ -49,6 +62,7 @@ class _BatteryScreenState extends State<BatteryScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _c.setActive(false);
+    _r?.setActive(false);
     super.dispose();
   }
 
@@ -66,14 +80,50 @@ class _BatteryScreenState extends State<BatteryScreen>
     }
   }
 
-  void _apply() => _c.setActive(widget.active && _foreground);
+  // So uma fonte fica ativa: a outra solta a conexao.
+  void _apply() {
+    final on = widget.active && _foreground;
+    _c.setActive(on && !_internet);
+    _r?.setActive(on && _internet);
+  }
+
+  void _choose(BatterySource s) {
+    if (s == _source) return;
+    setState(() => _source = s);
+    _apply();
+  }
+
+  Widget _sourcePicker() => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: SegmentedButton<BatterySource>(
+          segments: const [
+            ButtonSegment(
+                value: BatterySource.internet,
+                icon: Icon(Icons.cloud_outlined),
+                label: Text('Internet')),
+            ButtonSegment(
+                value: BatterySource.bluetooth,
+                icon: Icon(Icons.bluetooth),
+                label: Text('Bluetooth')),
+          ],
+          selected: {_source},
+          showSelectedIcon: false,
+          onSelectionChanged: (s) => _choose(s.first),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
+    final r = _r;
     return ListenableBuilder(
-      listenable: _c,
+      listenable: r == null ? _c : Listenable.merge([_c, r]),
       builder: (context, _) {
         final s = _c.snapshot;
+        final List<Widget> content = _internet
+            ? [RemoteBatteryView(client: r!)]
+            : s != null && _showsReading
+                ? _reading(s)
+                : [_panel()];
         return Scaffold(
           body: SafeArea(
             child: CustomScrollView(
@@ -81,14 +131,16 @@ class _BatteryScreenState extends State<BatteryScreen>
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: StickyBarDelegate(
-                      title: 'Bateria', status: _statusLine()),
+                      title: 'Bateria',
+                      status: _internet ? remoteStatusLine(r!) : _statusLine()),
                 ),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                   sliver: SliverList(
-                    delegate: SliverChildListDelegate(
-                      s != null && _showsReading ? _reading(s) : [_panel()],
-                    ),
+                    delegate: SliverChildListDelegate([
+                      if (r != null) _sourcePicker(),
+                      ...content,
+                    ]),
                   ),
                 ),
               ],
