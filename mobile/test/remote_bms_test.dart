@@ -218,6 +218,58 @@ void main() {
       expect(c.isStale(r, DateTime(2026, 12, 30, 15, 1)), isFalse);
       expect(c.isStale(r, DateTime(2026, 12, 30, 15, 3)), isTrue);
     });
+
+    RemoteBattery bat(
+            String name, int soc, double? rem, double? cap, DateTime at) =>
+        RemoteBattery(
+            name,
+            name,
+            at,
+            RemoteReading(
+                measuredAt: at,
+                voltage: 26,
+                current: 0,
+                soc: soc,
+                remainingAh: rem,
+                capacityAh: cap,
+                cellsMv: const [3300]));
+
+    test('carga do banco: media ponderada pela capacidade, so leituras atuais',
+        () {
+      final now = DateTime(2026, 12, 30, 15);
+      c = RemoteBmsClient(api, MemoryConfig(_ok));
+      expect(c.bankSoc(now), isNull);
+      c.batteries = [
+        bat('AUX', 100, 105, 105, now),
+        bat('BPack 1', 50, 140, 280, now),
+        bat('velha', 0, 0, 280, now.subtract(const Duration(minutes: 10))),
+      ];
+      // (105 + 140) / (105 + 280) = 63,6 %; a velha fica de fora
+      expect(c.bankSoc(now), closeTo(63.6, 0.1));
+      expect(c.liveCount(now), 2);
+      // sem capacidade em alguma: media simples
+      c.batteries = [
+        bat('A', 100, null, null, now),
+        bat('B', 50, 140, 280, now)
+      ];
+      expect(c.bankSoc(now), 75);
+    });
+
+    test('Inicio e Bateria: consulta enquanto alguma das duas estiver visivel',
+        () {
+      fakeAsync((async) {
+        c = RemoteBmsClient(api, MemoryConfig(_ok));
+        c.setActive(true, who: 'inicio');
+        c.setActive(true);
+        async.flushMicrotasks();
+        c.setActive(false); // saiu da aba Bateria
+        async.elapse(const Duration(seconds: 15));
+        expect(api.calls, hasLength(2));
+        c.setActive(false, who: 'inicio');
+        async.elapse(const Duration(minutes: 1));
+        expect(api.calls, hasLength(2));
+      });
+    });
   });
 
   group('tela', () {

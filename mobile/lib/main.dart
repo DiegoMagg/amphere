@@ -342,7 +342,7 @@ class _HomeShellState extends State<HomeShell> {
       body: IndexedStack(
         index: _index,
         children: [
-          const Dashboard(),
+          Dashboard(active: _index == 0),
           _needDevice((id) => HistoryScreen(api: api, deviceId: id)),
           // nao depende da nuvem; so conecta quando a aba esta visivel
           BatteryScreen(
@@ -372,7 +372,9 @@ class _HomeShellState extends State<HomeShell> {
 }
 
 class Dashboard extends StatefulWidget {
-  const Dashboard({super.key});
+  /// Aba visivel: so entao consulta a carga das baterias na API.
+  final bool active;
+  const Dashboard({super.key, this.active = true});
   @override
   State<Dashboard> createState() => _DashboardState();
 }
@@ -391,6 +393,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    bmsRemote.addListener(_onBank);
+    _applyBank();
     _refresh();
     _timer = Timer.periodic(const Duration(seconds: 20), (_) => _refresh());
   }
@@ -398,6 +402,8 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    bmsRemote.removeListener(_onBank);
+    bmsRemote.setActive(false, who: this);
     _timer?.cancel();
     super.dispose();
   }
@@ -409,7 +415,42 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
       api.resetHttp();
       _refresh();
     }
+    final fg = state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (fg != _foreground) {
+      _foreground = fg;
+      _applyBank();
+    }
   }
+
+  bool _foreground = true;
+
+  @override
+  void didUpdateWidget(Dashboard old) {
+    super.didUpdateWidget(old);
+    _applyBank();
+  }
+
+  void _applyBank() =>
+      bmsRemote.setActive(widget.active && _foreground, who: this);
+
+  void _onBank() {
+    if (mounted) setState(() {});
+  }
+
+  /// Carga da bateria: media das BMS (API) com leitura atual; sem elas, o
+  /// valor estimado pelo inversor.
+  String get _battery {
+    final soc = bmsRemote.bankSoc();
+    return soc == null ? _fv('batteryCapacity') : '${soc.round()} %';
+  }
+
+  String get _batteryLabel =>
+      switch (bmsRemote.bankSoc() == null ? 0 : bmsRemote.liveCount()) {
+        0 => 'Bateria (inversor)',
+        1 => 'Bateria (BMS)',
+        final n => 'Bateria (média de $n)',
+      };
 
   String? get _deviceId => (_device?['id'] ?? _device?['deviceId'])?.toString();
 
@@ -538,7 +579,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                       HouseView(
                         solar: _fv('generationPower'),
                         home: _fv('acOutputActivePower'),
-                        battery: _fv('batteryCapacity'),
+                        battery: _battery,
                         grid: _fv('feedInPower'),
                       ),
                       const SizedBox(height: 12),
@@ -561,8 +602,7 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
                                     label: 'Solar (PV)',
                                     value: _fv('pvInputPower')),
                                 KeyValueRow(
-                                    label: 'Bateria',
-                                    value: _fv('batteryCapacity')),
+                                    label: _batteryLabel, value: _battery),
                                 KeyValueRow(
                                     label: 'Rede', value: _fv('feedInPower')),
                                 KeyValueRow(

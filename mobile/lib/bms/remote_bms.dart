@@ -274,8 +274,13 @@ class RemoteBmsClient extends ChangeNotifier {
     if (!config.complete) _set(RemoteState.notConfigured);
   }
 
-  /// A tela esta visivel e o app em primeiro plano.
-  Future<void> setActive(bool active) async {
+  final _holders = <Object>{};
+
+  /// A tela [who] esta visivel e o app em primeiro plano. Consulta enquanto
+  /// alguma tela quiser (Inicio e Bateria usam o mesmo cliente).
+  Future<void> setActive(bool on, {Object who = 'bateria'}) async {
+    on ? _holders.add(who) : _holders.remove(who);
+    final active = _holders.isNotEmpty;
     if (active == _active) return;
     _active = active;
     if (!active) {
@@ -346,6 +351,29 @@ class RemoteBmsClient extends ChangeNotifier {
         failures == 0 ? every : backoff[min(failures - 1, backoff.length - 1)];
     _next = Timer(wait, () => unawaited(_poll(gen, failures)));
   }
+
+  /// Carga do banco (%): media das baterias com leitura atual, ponderada pela
+  /// capacidade (= Ah restantes / Ah totais). Sem capacidade de alguma, media
+  /// simples do SOC. Null se nenhuma bateria tiver leitura atual.
+  double? bankSoc([DateTime? now]) {
+    final live = [
+      for (final b in batteries)
+        if (b.latest != null && !isStale(b.latest!, now)) b.latest!
+    ];
+    if (live.isEmpty) return null;
+    if (live.every((r) =>
+        r.remainingAh != null && r.capacityAh != null && r.capacityAh! > 0)) {
+      final rem = live.fold(0.0, (s, r) => s + r.remainingAh!);
+      final cap = live.fold(0.0, (s, r) => s + r.capacityAh!);
+      return (rem / cap * 100).clamp(0, 100).toDouble();
+    }
+    return live.fold(0.0, (s, r) => s + r.soc) / live.length;
+  }
+
+  /// Quantas baterias entraram em [bankSoc].
+  int liveCount([DateTime? now]) => batteries
+      .where((b) => b.latest != null && !isStale(b.latest!, now))
+      .length;
 
   /// A leitura e velha demais para ser tratada como atual.
   bool isStale(RemoteReading r, [DateTime? now]) =>
