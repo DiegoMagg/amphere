@@ -1,0 +1,67 @@
+# Firmware 1: descoberta das BMS JK.
+# Só escuta os anúncios Bluetooth (não conecta em nada) e mostra no log
+# endereço, nome e sinal de cada BMS JK encontrada (fabricante 0x0B65).
+#
+# Wi-Fi: sem senha neste arquivo. Ela é informada ao gravar
+# (web.esphome.io → "Configure Wi-Fi") ou pelo ponto de acesso "Amphere-ESP32".
+
+esphome:
+  name: amphere-esp32
+  friendly_name: Amphere ESP32
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+wifi:
+  ap:
+    ssid: Amphere-ESP32
+
+captive_portal:
+
+improv_serial:
+
+ota:
+  - platform: esphome
+    password: !secret ota_senha
+
+# Log e atualizações pela rede (criptografado).
+api:
+  encryption:
+    key: !secret api_chave
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+  on_ble_advertise:
+    - then:
+        - lambda: |-
+            bool jk = false;
+            for (auto &d : x.get_manufacturer_datas()) {
+              if (d.uuid == esp32_ble_tracker::ESPBTUUID::from_uint16(0x0B65)) jk = true;
+            }
+            if (!jk || x.get_name().empty()) return;
+            std::string mac = x.address_str();
+            if (id(encontradas).find(mac) != std::string::npos) return;
+            char linha[96];
+            snprintf(linha, sizeof(linha), "\n  %s  nome='%s'  sinal=%d dBm",
+                     mac.c_str(), x.get_name().c_str(), x.get_rssi());
+            id(encontradas) += linha;
+            ESP_LOGI("descoberta", "Nova BMS JK:%s", linha);
+
+globals:
+  - id: encontradas
+    type: std::string
+    restore_value: false
+
+# Repete a lista para quem conectar ao log depois.
+interval:
+  - interval: 30s
+    then:
+      - lambda: |-
+          ESP_LOGI("descoberta", "BMS JK encontradas até agora:%s",
+                   id(encontradas).empty() ? " nenhuma" : id(encontradas).c_str());

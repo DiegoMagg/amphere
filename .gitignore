@@ -8,6 +8,10 @@ client/history_sample.json
 client/config_sample.json
 client/config_writes.log
 
+# ESPHome (senhas e build)
+esp32/secrets.yaml
+esp32/.esphome/
+
 # Python
 __pycache__/
 *.pyc
@@ -17,3 +21,4 @@ app/.dart_tool/
 app/build/
 app/.flutter-plugins
 app/.flutter-plugins-dependencies
+esp32/*.bin
