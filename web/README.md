@@ -38,6 +38,20 @@ docker compose exec api python -m app.cli revogar esp32-baterias
 
 ### Inversores
 
+O cadastro normal é pelo app (aba Bateria → Gerenciar inversores), com um token
+de administrador: `python -m app.cli novo-admin celular`. O token admin também
+consulta; o de leitor (`novo-leitor`) só consulta.
+
+| Método | Caminho | Token | O que faz |
+|---|---|---|---|
+| GET | `/api/v1/inverters` | leitor/admin | inversores e os MACs ligados |
+| POST | `/api/v1/inverters` | admin | cria: `name`, `battery_voltage` (12/24/48), `rated_power_w`, `peak_power_w` (≥ nominal), `siseli_device_id` opcional |
+| PATCH | `/api/v1/inverters/{id}` | admin | altera só os campos enviados |
+| DELETE | `/api/v1/inverters/{id}` | admin | remove; as baterias ficam sem inversor |
+| PUT | `/api/v1/batteries/{mac}/inverter` | admin | `{"inverter_id": 3}` ou `null`; sai do inversor anterior |
+
+Uma bateria fica em um inversor só (a bateria tem um único `inverter_id`).
+
 Cada bateria pode ser ligada a um inversor; o app agrupa por inversor e, na tela
 Início, faz a média só das baterias do inversor que tem comunicação (o `--siseli`
 é o `id` do aparelho em `/device/list` da nuvem Siseli). A bateria aparece na API

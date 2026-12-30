@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import KIND_DEVICE, KIND_READER, Battery, Device, Inverter
+from .models import KIND_DEVICE, KINDS, Battery, Device, Inverter
 from .security import hash_token, new_token
 
 
@@ -12,7 +12,7 @@ async def create_device(
     session: AsyncSession, name: str, kind: str = KIND_DEVICE
 ) -> tuple[Device, str]:
     """Cria o dispositivo e devolve o token em claro (mostrar uma vez e descartar)."""
-    if kind not in (KIND_DEVICE, KIND_READER):
+    if kind not in KINDS:
         raise ValueError(f"tipo invalido: {kind}")
     token = new_token()
     device = Device(name=name, kind=kind, token_hash=hash_token(token), token_hint=token[:8])
@@ -43,9 +43,20 @@ async def list_devices(session: AsyncSession) -> list[Device]:
 
 
 async def create_inverter(
-    session: AsyncSession, name: str, siseli_device_id: str | None = None
+    session: AsyncSession,
+    name: str,
+    siseli_device_id: str | None = None,
+    battery_voltage: int | None = None,
+    peak_power_w: int | None = None,
+    rated_power_w: int | None = None,
 ) -> Inverter:
-    inverter = Inverter(name=name, siseli_device_id=siseli_device_id or None)
+    inverter = Inverter(
+        name=name,
+        siseli_device_id=siseli_device_id or None,
+        battery_voltage=battery_voltage,
+        peak_power_w=peak_power_w,
+        rated_power_w=rated_power_w,
+    )
     session.add(inverter)
     await session.commit()
     return inverter

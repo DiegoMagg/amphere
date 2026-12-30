@@ -201,10 +201,13 @@ async def test_baterias_por_inversor(client, session, device_token, reader_token
     # a ligacao sobrevive as proximas leituras (o ESP32 nao sabe de inversor)
     await client.post(URL, json={"batteries": [aux, b1]}, headers=auth(device_token))
     r = await client.get("/api/v1/batteries", headers=auth(reader_token))
-    got = [(b["name"], b["inverter"]) for b in r.json()]
+    got = [
+        (b["name"], b["inverter"] and (b["inverter"]["name"], b["inverter"]["siseli_device_id"]))
+        for b in r.json()
+    ]
     assert got == [
-        ("BPack AUX", {"name": "Inversor AUX", "siseli_device_id": None}),
-        ("BPack 1", {"name": "Inversor principal", "siseli_device_id": "486571092704460800"}),
+        ("BPack AUX", ("Inversor AUX", None)),
+        ("BPack 1", ("Inversor principal", "486571092704460800")),
         ("Nova", None),  # sem inversor por ultimo
     ]
 
@@ -237,3 +240,93 @@ async def test_historico(client, device_token, reader_token, aux):
     r = await client.get("/api/v1/batteries/c8:47:80:20:2a:50/readings?limit=3", headers=h)
     assert [x["soc"] for x in r.json()] == [84, 83, 82]
     assert (await client.get("/api/v1/batteries/00:00:00:00:00:00/readings", headers=h)).status_code == 404
+
+
+# ---------- cadastro de inversores pelo app (token admin) ----------
+
+INV = {"name": "Inversor principal", "battery_voltage": 48, "peak_power_w": 10000,
+       "rated_power_w": 5000, "siseli_device_id": "486571092704460800"}
+
+
+@pytest.fixture
+async def admin_token(session) -> str:
+    _, token = await crud.create_device(session, "dono", "admin")
+    return token
+
+
+async def test_so_admin_cadastra_inversor(client, reader_token, device_token, admin_token):
+    for tok in [reader_token, device_token]:
+        r = await client.post("/api/v1/inverters", json=INV, headers=auth(tok))
+        assert r.status_code == 403
+    r = await client.post("/api/v1/inverters", json=INV, headers=auth(admin_token))
+    assert r.status_code == 201
+    assert r.json() | {"id": 0} == INV | {"id": 0, "batteries": []}
+    # admin tambem le; leitor ve a lista
+    assert (await client.get("/api/v1/batteries", headers=auth(admin_token))).status_code == 200
+    r = await client.get("/api/v1/inverters", headers=auth(reader_token))
+    assert [i["name"] for i in r.json()] == ["Inversor principal"]
+    me = await client.get("/api/v1/me", headers=auth(admin_token))
+    assert me.json() == {"name": "dono", "kind": "admin"}
+
+
+async def test_validacao_inversor(client, admin_token):
+    h = auth(admin_token)
+    for bad in [
+        INV | {"battery_voltage": 36},
+        INV | {"peak_power_w": 1000},  # pico < nominal
+        INV | {"rated_power_w": 0},
+        INV | {"name": ""},
+        INV | {"siseli_device_id": "abc"},
+        {k: v for k, v in INV.items() if k != "battery_voltage"},
+        INV | {"extra": 1},
+    ]:
+        assert (await client.post("/api/v1/inverters", json=bad, headers=h)).status_code == 422, bad
+    assert (await client.post("/api/v1/inverters", json=INV, headers=h)).status_code == 201
+    # nome ou aparelho Siseli repetido
+    for dup in [INV, INV | {"name": "Outro"}]:
+        assert (await client.post("/api/v1/inverters", json=dup, headers=h)).status_code == 409
+
+
+async def test_editar_e_remover_inversor(client, device_token, admin_token, aux):
+    h = auth(admin_token)
+    await client.post(URL, json={"batteries": [aux]}, headers=auth(device_token))
+    inv = (await client.post("/api/v1/inverters", json=INV, headers=h)).json()
+    url = f"/api/v1/inverters/{inv['id']}"
+
+    r = await client.patch(url, json={"name": "Principal", "siseli_device_id": None}, headers=h)
+    assert r.status_code == 200
+    assert (r.json()["name"], r.json()["siseli_device_id"], r.json()["rated_power_w"]) == (
+        "Principal", None, 5000)
+    # pico abaixo do nominal ja gravado; campo obrigatorio apagado
+    assert (await client.patch(url, json={"peak_power_w": 4000}, headers=h)).status_code == 422
+    assert (await client.patch(url, json={"battery_voltage": None}, headers=h)).status_code == 422
+    assert (await client.patch("/api/v1/inverters/999", json={}, headers=h)).status_code == 404
+
+    await client.put(f"/api/v1/batteries/{aux['mac']}/inverter", json={"inverter_id": inv["id"]}, headers=h)
+    assert (await client.delete(url, headers=h)).status_code == 204
+    [b] = (await client.get("/api/v1/batteries", headers=h)).json()
+    assert b["inverter"] is None  # a bateria fica, sem inversor
+
+
+async def test_bateria_em_um_inversor_so(client, device_token, admin_token, reader_token, aux):
+    h = auth(admin_token)
+    await client.post(URL, json={"batteries": [aux]}, headers=auth(device_token))
+    a = (await client.post("/api/v1/inverters", json=INV, headers=h)).json()
+    b = (await client.post("/api/v1/inverters", json=INV | {
+        "name": "Inversor AUX", "battery_voltage": 24, "siseli_device_id": None}, headers=h)).json()
+    put = f"/api/v1/batteries/{aux['mac'].lower()}/inverter"
+
+    assert (await client.put(put, json={"inverter_id": a["id"]}, headers=auth(reader_token))).status_code == 403
+    r = await client.put(put, json={"inverter_id": a["id"]}, headers=h)
+    assert r.json()["inverter"]["name"] == "Inversor principal"
+    # ligar no outro tira do primeiro
+    await client.put(put, json={"inverter_id": b["id"]}, headers=h)
+    invs = {i["name"]: i["batteries"] for i in (await client.get("/api/v1/inverters", headers=h)).json()}
+    assert invs == {"Inversor AUX": ["C8:47:80:20:2A:50"], "Inversor principal": []}
+
+    await client.put(put, json={"inverter_id": None}, headers=h)
+    invs = {i["name"]: i["batteries"] for i in (await client.get("/api/v1/inverters", headers=h)).json()}
+    assert invs == {"Inversor AUX": [], "Inversor principal": []}
+    assert (await client.put(put, json={"inverter_id": 999}, headers=h)).status_code == 404
+    assert (await client.put("/api/v1/batteries/00:00:00:00:00:00/inverter",
+                             json={"inverter_id": None}, headers=h)).status_code == 404

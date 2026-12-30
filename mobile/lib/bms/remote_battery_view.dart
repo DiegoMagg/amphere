@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../env.dart';
 import '../theme.dart';
+import 'inverters_screen.dart';
 import 'remote_bms.dart';
 
 String _n(double v, [int digits = 1]) =>
@@ -31,7 +32,11 @@ String remoteStatusLine(RemoteBmsClient c) {
 
 class RemoteBatteryView extends StatelessWidget {
   final RemoteBmsClient client;
-  const RemoteBatteryView({super.key, required this.client});
+
+  /// Aparelhos da conta Siseli, para ligar um inversor a um deles.
+  final SiseliDevices? siseliDevices;
+  const RemoteBatteryView(
+      {super.key, required this.client, this.siseliDevices});
 
   RemoteBmsClient get _c => client;
 
@@ -61,6 +66,18 @@ class RemoteBatteryView extends StatelessWidget {
           children.addAll(_cards());
         }
         children.add(const SizedBox(height: 8));
+        if (_c.isAdmin == true) {
+          children.add(Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => InvertersScreen(
+                      client: _c, siseliDevices: siseliDevices))),
+              icon: const Icon(Icons.settings_input_component_outlined),
+              label: const Text('Gerenciar inversores'),
+            ),
+          ));
+        }
         children.add(Center(
           child: TextButton(
             onPressed: () => _editAccess(context),
@@ -106,6 +123,9 @@ class RemoteBatteryView extends StatelessWidget {
             name: inverter?.name ?? 'Sem inversor',
             soc: _c.bankSoc(list),
             count: list.length,
+            details: inverter == null || inverter.batteryVoltage == null
+                ? null
+                : inverterSummary(inverter),
           ),
           for (final b in list) ...[
             const SizedBox(height: 12),
@@ -137,8 +157,14 @@ class _InverterHeader extends StatelessWidget {
   /// Carga media das baterias com leitura atual; null se nenhuma tiver.
   final double? soc;
   final int count;
+
+  /// "48 V · 5.000 W nominal · 10.000 W pico"
+  final String? details;
   const _InverterHeader(
-      {required this.name, required this.soc, required this.count});
+      {required this.name,
+      required this.soc,
+      required this.count,
+      this.details});
 
   @override
   Widget build(BuildContext context) => Row(
@@ -152,7 +178,11 @@ class _InverterHeader extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontSize: 20, fontWeight: FontWeight.w600)),
-                Text(count == 1 ? '1 bateria' : '$count baterias',
+                Text(
+                    [
+                      count == 1 ? '1 bateria' : '$count baterias',
+                      if (details != null) details!,
+                    ].join(' · '),
                     style: const TextStyle(color: kMuted, fontSize: 13)),
               ],
             ),

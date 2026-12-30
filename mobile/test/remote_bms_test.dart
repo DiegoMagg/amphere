@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:amphere/bms/battery_screen.dart';
+import 'package:amphere/bms/inverters_screen.dart';
 import 'package:amphere/bms/remote_bms.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
@@ -51,6 +52,41 @@ class FakeApi implements BatteryApi {
     if (f != null) throw f;
     return result;
   }
+
+  String tokenKind = 'reader';
+  final log = <String>[];
+  var _nextId = 10;
+
+  @override
+  Future<String> kind(RemoteConfig c) async => tokenKind;
+
+  @override
+  Future<List<RemoteInverter>> inverters(RemoteConfig c) async => const [];
+
+  RemoteInverter _inv(int id, InverterInput i) => RemoteInverter(
+      i.name, i.siseliDeviceId, id, i.batteryVoltage, i.ratedW, i.peakW);
+
+  @override
+  Future<RemoteInverter> createInverter(RemoteConfig c, InverterInput i) async {
+    log.add('criar ${i.name}');
+    return _inv(_nextId++, i);
+  }
+
+  @override
+  Future<RemoteInverter> updateInverter(
+      RemoteConfig c, int id, InverterInput i) async {
+    log.add('alterar $id');
+    return _inv(id, i);
+  }
+
+  @override
+  Future<void> deleteInverter(RemoteConfig c, int id) async =>
+      log.add('remover $id');
+
+  @override
+  Future<void> setBatteryInverter(
+          RemoteConfig c, String mac, int? inverterId) async =>
+      log.add('$mac -> $inverterId');
 }
 
 class MemoryConfig implements RemoteConfigStore {
@@ -118,6 +154,45 @@ void main() {
       expect(seen.url.toString(), 'https://api.exemplo.com/api/v1/batteries');
       expect(seen.headers['Authorization'], 'Bearer amp_x');
       expect(list.single.name, 'BPack AUX');
+    });
+
+    test('cadastro: envia o inversor e traduz os erros', () async {
+      final sent = <String>[];
+      var code = 201;
+      final api = HttpBatteryApi(MockClient((req) async {
+        sent.add('${req.method} ${req.url.path} ${req.body}');
+        return switch (code) {
+          201 => http.Response(
+              '{"id":3,"name":"Inversor AUX","siseli_device_id":null,'
+              '"battery_voltage":24,"peak_power_w":2000,"rated_power_w":1000,"batteries":[]}',
+              201),
+          422 => http.Response(
+              '{"detail":"W pico deve ser maior ou igual ao W nominal"}', 422),
+          _ => http.Response('{"detail":"x"}', code),
+        };
+      }));
+      const input = InverterInput(
+          name: 'Inversor AUX', batteryVoltage: 24, ratedW: 1000, peakW: 2000);
+      final inv = await api.createInverter(_ok, input);
+      expect((inv.id, inv.batteryVoltage, inv.peakW), (3, 24, 2000));
+      expect(sent.single, contains('POST /api/v1/inverters'));
+      expect(sent.single, contains('"battery_voltage":24'));
+
+      for (final (c, msg) in [
+        (409, 'Já existe'),
+        (403, 'só consulta'),
+        (422, 'W pico deve ser maior'),
+      ]) {
+        code = c;
+        await expectLater(
+            api.createInverter(_ok, input),
+            throwsA(isA<RemoteApiException>()
+                .having((e) => e.message, 'message', contains(msg))));
+      }
+      code = 200;
+      await api.setBatteryInverter(_ok, 'C8:47:80:20:2A:50', null);
+      expect(sent.last,
+          'PUT /api/v1/batteries/C8:47:80:20:2A:50/inverter {"inverter_id":null}');
     });
 
     test('401 e 403 viram RemoteAuthException; 500 vira erro comum', () async {
@@ -282,6 +357,41 @@ void main() {
       expect(c.ofSiseli('outro'), isEmpty);
     });
 
+    test('token admin libera o cadastro; leitor nao', () async {
+      c = RemoteBmsClient(api, MemoryConfig(_ok));
+      await c.refresh();
+      expect(c.isAdmin, isFalse);
+      api.tokenKind = 'admin';
+      await c.saveConfig(_ok); // token novo: descobre de novo
+      expect(c.isAdmin, isNull);
+      await c.refresh();
+      expect(c.isAdmin, isTrue);
+    });
+
+    test('salvar inversor: liga as escolhidas e tira as desmarcadas', () async {
+      final now = DateTime.now();
+      const a = RemoteInverter('A', null, 1), b = RemoteInverter('B', null, 2);
+      api.result = [
+        bat('fica', 90, null, null, now, a), // ja estava em A
+        bat('sai', 90, null, null, now, a), // desmarcada
+        bat('vem de B', 90, null, null, now, b), // muda de inversor
+        bat('solta', 90, null, null, now), // sem inversor
+        bat('outra de B', 90, null, null, now, b), // nao mexe
+      ];
+      c = RemoteBmsClient(api, MemoryConfig(_ok));
+      await c.refresh();
+      const input = InverterInput(
+          name: 'A', batteryVoltage: 48, ratedW: 5000, peakW: 10000);
+      await c.saveInverter(
+          id: 1, input: input, macs: {'fica', 'vem de B', 'solta'});
+      expect(
+          api.log, ['alterar 1', 'sai -> null', 'vem de B -> 1', 'solta -> 1']);
+
+      api.log.clear();
+      await c.saveInverter(input: input, macs: {'solta'});
+      expect(api.log, ['criar A', 'solta -> 10']);
+    });
+
     test('inversor no JSON da API', () {
       c = RemoteBmsClient(api, MemoryConfig(_ok));
       final j = jsonDecode(auxJson(DateTime.now())) as List;
@@ -305,6 +415,78 @@ void main() {
         expect(api.calls, hasLength(2));
       });
     });
+  });
+
+  testWidgets('formulario do inversor: valida, avisa ao mover e salva',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 1600) * 3;
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final now = DateTime.now();
+    RemoteBattery b(String name, double v, [RemoteInverter? inv]) =>
+        RemoteBattery(
+            'M:$name',
+            name,
+            now,
+            RemoteReading(
+                measuredAt: now,
+                voltage: v,
+                current: 0,
+                soc: 90,
+                cellsMv: const [3300]),
+            inv);
+    final api = FakeApi()
+      ..result = [
+        b('BPack AUX', 26.6, const RemoteInverter('Inversor AUX', null, 2)),
+        b('BPack 1', 53.1),
+      ];
+    final c = RemoteBmsClient(api, MemoryConfig(_ok));
+    await c.refresh();
+    await tester.pumpWidget(MaterialApp(
+        home: InverterFormScreen(
+            client: c,
+            siseliDevices: () async => [('486571092704460800', 'Casa')])));
+    await tester.pump();
+
+    await tester.tap(find.text('Salvar'));
+    await tester.pump();
+    expect(find.text('Dê um nome ao inversor.'), findsOneWidget);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Nome'), 'Inversor principal');
+    await tester.tap(find.text('48 V'));
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Potência nominal'), '5000');
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Potência de pico'), '4000');
+    await tester.pump();
+    await tester.tap(find.text('Salvar'));
+    await tester.pump();
+    expect(find.text('O pico deve ser maior ou igual ao nominal.'),
+        findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Potência de pico'), '10000');
+
+    // AUX esta em outro inversor e e de 24 V: avisa as duas coisas
+    expect(find.text('Ligada em "Inversor AUX"'), findsOneWidget);
+    await tester.tap(find.text('BPack AUX'));
+    await tester.tap(find.text('BPack 1'));
+    await tester.pump();
+    expect(
+        find.textContaining('Será movida de "Inversor AUX"'), findsOneWidget);
+    expect(find.textContaining('não parece um banco de 48 V'), findsOneWidget);
+    await tester.tap(find.text('BPack AUX')); // desiste da AUX
+    await tester.pump();
+
+    await tester.tap(find.text('Sem comunicação'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Casa').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+    expect(api.log, ['criar Inversor principal', 'M:BPack 1 -> 10']);
+    expect(tester.takeException(), isNull);
+    c.dispose();
   });
 
   group('tela', () {

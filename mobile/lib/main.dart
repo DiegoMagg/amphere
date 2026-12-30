@@ -16,6 +16,13 @@ final api = SiseliApi();
 /// BMS pela internet: leituras do ESP32 guardadas na API (web/), sem a nuvem Siseli.
 final bmsRemote = RemoteBmsClient(HttpBatteryApi(), PrefsRemoteConfigStore());
 
+/// Aparelhos da conta Siseli (id, nome), para ligar um inversor cadastrado a um deles.
+Future<List<(String, String)>> siseliDevices() async => [
+      for (final d in await api.devices())
+        if ((d['id'] ?? d['deviceId']) case final id?)
+          ('$id', '${d['name'] ?? d['dtuName'] ?? ''}'),
+    ];
+
 class AmphereApp extends StatelessWidget {
   const AmphereApp({super.key});
   @override
@@ -337,7 +344,10 @@ class _HomeShellState extends State<HomeShell> {
           Dashboard(active: _index == 0),
           _needDevice((id) => HistoryScreen(api: api, deviceId: id)),
           // nao depende da nuvem; so conecta quando a aba esta visivel
-          BatteryScreen(remote: bmsRemote, active: _index == _batteryTab),
+          BatteryScreen(
+              remote: bmsRemote,
+              active: _index == _batteryTab,
+              siseliDevices: siseliDevices),
           _needDevice(
               (id) => ConfigScreen(api: api, deviceId: id, onLogout: _logout)),
         ],

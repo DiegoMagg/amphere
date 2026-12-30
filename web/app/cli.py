@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from . import crud
 from .config import get_settings
 from .db import create_schema, dispose_engine, init_engine, session_factory
-from .models import KIND_DEVICE, KIND_READER
+from .models import KIND_ADMIN, KIND_DEVICE, KIND_READER
 
 
 def _show_token(name: str, token: str) -> None:
@@ -21,8 +21,12 @@ async def _run(args: argparse.Namespace) -> int:
     try:
         async with session_factory()() as s:
             match args.cmd:
-                case "novo-dispositivo" | "novo-leitor":
-                    kind = KIND_DEVICE if args.cmd == "novo-dispositivo" else KIND_READER
+                case "novo-dispositivo" | "novo-leitor" | "novo-admin":
+                    kind = {
+                        "novo-dispositivo": KIND_DEVICE,
+                        "novo-leitor": KIND_READER,
+                        "novo-admin": KIND_ADMIN,
+                    }[args.cmd]
                     try:
                         _, token = await crud.create_device(s, args.nome, kind)
                     except IntegrityError:
@@ -41,7 +45,9 @@ async def _run(args: argparse.Namespace) -> int:
                         print(f"{d.name:24} {d.kind:7} {state:9} {d.token_hint}…  ultimo acesso: {seen}")
                 case "novo-inversor":
                     try:
-                        await crud.create_inverter(s, args.nome, args.siseli)
+                        await crud.create_inverter(
+                            s, args.nome, args.siseli, args.tensao, args.pico, args.nominal
+                        )
                     except IntegrityError:
                         print("Ja existe um inversor com esse nome ou id Siseli.", file=sys.stderr)
                         return 1
@@ -58,7 +64,9 @@ async def _run(args: argparse.Namespace) -> int:
                             print("(sem inversor)")
                         else:
                             siseli = f"  siseli {inv.siseli_device_id}" if inv.siseli_device_id else ""
-                            print(f"{inv.name}{siseli}")
+                            v = f"{inv.battery_voltage} V" if inv.battery_voltage else "? V"
+                            w = f"{inv.rated_power_w or '?'} W nominal / {inv.peak_power_w or '?'} W pico"
+                            print(f"{inv.name}  {v}  {w}{siseli}")
                         for b in bats:
                             print(f"    {b.mac}  {b.name}")
                         if not bats:
@@ -77,6 +85,7 @@ def main() -> int:
     for cmd, help_ in [
         ("novo-dispositivo", "cadastra um ESP32 (so envia leituras)"),
         ("novo-leitor", "cadastra um leitor, ex. o app (so consulta)"),
+        ("novo-admin", "cadastra o app do dono (consulta e cadastra inversores)"),
         ("trocar-token", "gera um token novo; o antigo deixa de valer"),
         ("revogar", "bloqueia o token"),
     ]:
@@ -85,6 +94,9 @@ def main() -> int:
     inv = sub.add_parser("novo-inversor", help="cadastra um inversor")
     inv.add_argument("nome")
     inv.add_argument("--siseli", metavar="ID", help="deviceId na nuvem Siseli (inversor com comunicacao)")
+    inv.add_argument("--tensao", type=int, choices=[12, 24, 48], help="tensao do banco (V)")
+    inv.add_argument("--pico", type=int, metavar="W", help="potencia de pico (W)")
+    inv.add_argument("--nominal", type=int, metavar="W", help="potencia nominal (W)")
     lig = sub.add_parser("ligar-bateria", help="liga uma bateria (MAC) a um inversor")
     lig.add_argument("mac")
     lig.add_argument("inversor")

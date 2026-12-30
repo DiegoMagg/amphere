@@ -21,15 +21,16 @@ from .db import Base
 
 KIND_DEVICE = "device"  # ESP32: so envia leituras
 KIND_READER = "reader"  # app/leitor: so consulta
+KIND_ADMIN = "admin"  # app do dono: consulta e cadastra inversores
+KINDS = (KIND_DEVICE, KIND_READER, KIND_ADMIN)
+KINDS_SQL = "kind IN (" + ", ".join(f"'{k}'" for k in KINDS) + ")"
 
 
 class Device(Base):
     """Quem fala com a API. A credencial e um token aleatorio; aqui fica so o hash."""
 
     __tablename__ = "devices"
-    __table_args__ = (
-        CheckConstraint(f"kind IN ('{KIND_DEVICE}', '{KIND_READER}')", name="kind_valid"),
-    )
+    __table_args__ = (CheckConstraint(KINDS_SQL, name="kind_valid"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
@@ -58,6 +59,10 @@ class Inverter(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(64), unique=True)
     siseli_device_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    # Tensao nominal do banco de baterias (12, 24 ou 48 V)
+    battery_voltage: Mapped[int | None] = mapped_column(SmallInteger)
+    peak_power_w: Mapped[int | None] = mapped_column(Integer)  # W de pico (surto)
+    rated_power_w: Mapped[int | None] = mapped_column(Integer)  # W nominal (continuo)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

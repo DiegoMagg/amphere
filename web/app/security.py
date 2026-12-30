@@ -2,7 +2,8 @@
 
 Cada dispositivo tem um token aleatorio de 256 bits. A API guarda so o SHA-256 dele e
 identifica o dispositivo pelo hash (nunca por um nome ou id enviado pelo proprio cliente).
-Tipos: "device" (ESP32) so envia leituras; "reader" (app) so consulta.
+Tipos: "device" (ESP32) so envia leituras; "reader" (app) so consulta; "admin" (app do
+dono) consulta e cadastra inversores.
 """
 import hashlib
 import secrets
@@ -40,8 +41,8 @@ def _unauthorized() -> HTTPException:
     )
 
 
-def require(kind: str) -> Callable[..., Awaitable[Device]]:
-    """Dependencia: exige um token valido, nao revogado, do tipo [kind]."""
+def require(*kinds: str) -> Callable[..., Awaitable[Device]]:
+    """Dependencia: exige um token valido, nao revogado, de um dos tipos [kinds]."""
 
     async def dependency(
         request: Request,
@@ -58,7 +59,7 @@ def require(kind: str) -> Callable[..., Awaitable[Device]]:
         )
         if device is None or device.revoked_at is not None:
             raise _unauthorized()
-        if device.kind != kind:
+        if device.kind not in kinds:
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="token sem permissao")
 
         now = datetime.now(UTC)
@@ -73,4 +74,6 @@ def require(kind: str) -> Callable[..., Awaitable[Device]]:
 
 
 require_device = require("device")
-require_reader = require("reader")
+require_reader = require("reader", "admin")  # admin tambem consulta
+require_admin = require("admin")
+require_any = require("device", "reader", "admin")

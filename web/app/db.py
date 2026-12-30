@@ -44,7 +44,11 @@ async def create_schema() -> None:
     assert _engine is not None
     async with _engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        for stmt in _UPGRADES:
+        for stmt in _UPGRADES + [
+            # tipos de token aceitos (recriada para incluir tipos novos)
+            "ALTER TABLE devices DROP CONSTRAINT IF EXISTS kind_valid",
+            f"ALTER TABLE devices ADD CONSTRAINT kind_valid CHECK ({models.KINDS_SQL})",
+        ]:
             await conn.execute(text(stmt))
 
 
@@ -52,6 +56,10 @@ _UPGRADES = [
     # 2026-12-30: baterias separadas por inversor
     "ALTER TABLE batteries ADD COLUMN IF NOT EXISTS inverter_id INTEGER"
     " REFERENCES inverters(id) ON DELETE SET NULL",
+    # 2026-12-30: dados do inversor
+    "ALTER TABLE inverters ADD COLUMN IF NOT EXISTS battery_voltage SMALLINT",
+    "ALTER TABLE inverters ADD COLUMN IF NOT EXISTS peak_power_w INTEGER",
+    "ALTER TABLE inverters ADD COLUMN IF NOT EXISTS rated_power_w INTEGER",
 ]
 
 
