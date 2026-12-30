@@ -9,7 +9,7 @@ CHROME_NOSEC := --web-browser-flag="--disable-web-security"
 
 .DEFAULT_GOAL := help
 
-.PHONY: help probe webdemo setup pub chrome run apk analyze clean distclean api-up api-down api-logs api-test api-device
+.PHONY: help probe webdemo setup pub chrome run run-dev apk apk-dev analyze clean distclean api-up api-down api-logs api-test api-device
 
 help: ## Lista os alvos disponiveis
 	@echo Amphere - alvos:
@@ -19,7 +19,9 @@ help: ## Lista os alvos disponiveis
 	@echo   make pub       - so baixa/atualiza dependencias
 	@echo   make chrome    - roda o app no Chrome p/ teste (CORS desligado)
 	@echo   make run       - roda em celular/emulador conectado
+	@echo   make run-dev   - roda o app em modo dev (API local, dados de mobile/dev.json)
 	@echo   make apk       - gera o APK release
+	@echo   make apk-dev   - gera o APK de dev (profile + mobile/dev.json)
 	@echo   make analyze   - roda o analisador estatico do Dart
 	@echo   make clean     - limpa artefatos de build
 	@echo   make distclean - remove pastas geradas (android, web, build, .dart_tool)
@@ -47,6 +49,13 @@ chrome: ## Teste no Chrome (CORS desligado - so p/ dev)
 
 run: ## Roda em celular/emulador conectado
 	cd $(APP_DIR) && flutter run
+
+run-dev: ## App em modo dev (API local)
+	cd $(APP_DIR) && flutter run --dart-define-from-file=dev.json
+
+apk-dev: ## APK de dev (profile: pequeno, aceita http, API local)
+	cd $(APP_DIR) && flutter build apk --profile --target-platform android-arm64 --dart-define-from-file=dev.json
+	@echo APK em: $(APP_DIR)/build/app/outputs/flutter-apk/app-profile.apk
 
 apk: ## Gera o APK release
 	cd $(APP_DIR) && flutter build apk --release

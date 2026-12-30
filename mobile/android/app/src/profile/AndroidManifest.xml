@@ -4,4 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Modo dev (make apk-dev usa o build profile: pequeno, mas aceita http:// da API local). -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

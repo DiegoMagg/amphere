@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:convert';
 
 import 'package:amphere/bms/battery_screen.dart';
 import 'package:amphere/bms/jk_client.dart';
@@ -6,198 +6,217 @@ import 'package:amphere/bms/remote_bms.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'jk_fakes.dart';
 
-/// Mensagem real recebida do EMQX em 2026-12-30 (BPack AUX, em repouso).
-const kAuxJson = '{"nome":"BPack AUX","ts":1798651768,"v":26.646,"i":0,"p":0,'
-    '"soc":100,"ah":104.613,"ciclos":4,"dif":0.001,"tmos":33,'
-    '"cel":[3.331,3.331,3.331,3.331,3.33,3.331,3.331,3.332]}';
+/// Resposta real de GET /api/v1/batteries (BPack AUX, 2026-12-30), com a hora trocada.
+String auxJson(DateTime measuredAt) => jsonEncode([
+      {
+        'mac': 'C8:47:80:20:2A:50',
+        'name': 'BPack AUX',
+        'last_seen_at': measuredAt.toUtc().toIso8601String(),
+        'latest': {
+          'measured_at': measuredAt.toUtc().toIso8601String(),
+          'received_at': measuredAt.toUtc().toIso8601String(),
+          'voltage': 26.639,
+          'current': 0.0,
+          'power': 0.0,
+          'soc': 100,
+          'remaining_ah': 104.598,
+          'capacity_ah': 105.0,
+          'cycles': 4,
+          'delta_mv': 1,
+          'average_cell_mv': 3330,
+          'mos_temp': 33.3,
+          'temp1': null,
+          'temp2': null,
+          'balancing_current': 0.0,
+          'charging': true,
+          'discharging': false,
+          'balancing': false,
+          'error_bits': 0,
+          'cells_mv': [3330, 3330, 3330, 3330, 3330, 3329, 3330, 3330],
+        },
+      }
+    ]);
 
-class FakeLink implements RemoteLink {
-  final out = StreamController<(String, String)>();
-  final _closed = Completer<void>();
-  bool wasClosed = false;
-  @override
-  Stream<(String, String)> get messages => out.stream;
-  @override
-  Future<void> get closed => _closed.future;
-  void drop() => _closed.isCompleted ? null : _closed.complete();
-  @override
-  Future<void> close() async {
-    wasClosed = true;
-    drop();
-  }
-}
-
-class FakeRemote implements RemoteTransport {
-  final links = <FakeLink>[];
-  final configs = <RemoteConfig>[];
-  List<String>? topics;
+class FakeApi implements BatteryApi {
+  final calls = <RemoteConfig>[];
   Object? failWith;
+  List<RemoteBattery> result = [];
 
   @override
-  Future<RemoteLink> connect(RemoteConfig config, List<String> topics) async {
-    configs.add(config);
-    this.topics = topics;
+  Future<List<RemoteBattery>> batteries(RemoteConfig config) async {
+    calls.add(config);
     final f = failWith;
     if (f != null) throw f;
-    final l = FakeLink();
-    links.add(l);
-    return l;
+    return result;
   }
 }
 
 class MemoryConfig implements RemoteConfigStore {
   RemoteConfig value;
-  MemoryConfig([this.value = const RemoteConfig()]);
+  MemoryConfig([this.value = const RemoteConfig(apiUrl: '', token: '')]);
   @override
   Future<RemoteConfig> load() async => value;
   @override
   Future<void> save(RemoteConfig c) async => value = c;
 }
 
-const _ok = RemoteConfig(user: 'amphere', password: 'segredo');
+const _ok =
+    RemoteConfig(apiUrl: 'https://api.exemplo.com', token: 'amp_leitor');
+
+List<RemoteBattery> parse(String body) => [
+      for (final b in (jsonDecode(body) as List).cast<Map<String, dynamic>>())
+        RemoteBattery.fromJson(b)
+    ];
 
 void main() {
-  group('RemoteReading.parse', () {
-    test('mensagem real da BPack AUX', () {
-      final r = RemoteReading.parse('aux', kAuxJson);
-      expect(r.name, 'BPack AUX');
-      expect(r.voltage, closeTo(26.646, 1e-9));
+  group('formato da API', () {
+    test('resposta real da BPack AUX', () {
+      final t = DateTime.utc(2026, 12, 30, 18, 27, 29);
+      final [b] = parse(auxJson(t));
+      expect(b.mac, 'C8:47:80:20:2A:50');
+      final r = b.latest!;
+      expect(r.measuredAt, t.toLocal());
       expect(r.soc, 100);
-      expect(r.cycles, 4);
-      expect(r.deltaMv, 1);
-      expect(r.mosTemp, 33);
-      expect(r.cellsMv, [3331, 3331, 3331, 3331, 3330, 3331, 3331, 3332]);
-      expect(r.highest, 7);
-      expect(r.lowest, 4);
-      expect(r.time, DateTime.fromMillisecondsSinceEpoch(1798651768000));
+      expect(r.capacityAh, 105);
+      expect(r.charging, isTrue);
+      expect(r.discharging, isFalse);
+      expect(r.temp1, isNull);
+      expect(r.cellsMv[5], 3329);
+      expect(r.lowest, 5);
     });
 
-    test('sem hora (ESP32 ainda sem relogio) e sem sensor', () {
-      final r = RemoteReading.parse(
-          'aux',
-          kAuxJson
-              .replaceFirst('"ts":1798651768,', '')
-              .replaceFirst('"tmos":33', '"tmos":null'));
-      expect(r.time, isNull);
-      expect(r.mosTemp, isNull);
+    test('bateria sem leitura', () {
+      final [b] = parse(jsonEncode([
+        {
+          'mac': 'AA:BB:CC:DD:EE:01',
+          'name': 'BPack 1',
+          'last_seen_at': '2026-12-30T18:00:00Z',
+          'latest': null
+        }
+      ]));
+      expect(b.latest, isNull);
     });
 
-    test('formatos invalidos lancam FormatException', () {
-      for (final bad in [
-        'nao e json',
-        '[1,2]',
-        '{"v":1}',
-        kAuxJson.replaceFirst('"cel":[', '"cel":["x",'),
-      ]) {
-        expect(() => RemoteReading.parse('aux', bad), throwsFormatException,
-            reason: bad);
-      }
+    test('leitura sem campo obrigatorio: FormatException', () {
+      final body =
+          auxJson(DateTime.now()).replaceFirst('"voltage":26.639,', '');
+      expect(() => parse(body), throwsFormatException);
     });
   });
 
-  group('RemoteBmsClient', () {
-    late FakeRemote t;
-    late RemoteBmsClient c;
-
-    setUp(() {
-      t = FakeRemote();
+  group('HttpBatteryApi', () {
+    test('manda o token e le a lista', () async {
+      late http.Request seen;
+      final api = HttpBatteryApi(MockClient((req) async {
+        seen = req;
+        return http.Response(auxJson(DateTime.now()), 200);
+      }));
+      final list = await api.batteries(const RemoteConfig(
+          apiUrl: 'https://api.exemplo.com/', token: 'amp_x'));
+      expect(seen.url.toString(), 'https://api.exemplo.com/api/v1/batteries');
+      expect(seen.headers['Authorization'], 'Bearer amp_x');
+      expect(list.single.name, 'BPack AUX');
     });
+
+    test('401 e 403 viram RemoteAuthException; 500 vira erro comum', () async {
+      for (final code in [401, 403]) {
+        final api =
+            HttpBatteryApi(MockClient((_) async => http.Response('', code)));
+        await expectLater(
+            api.batteries(_ok), throwsA(isA<RemoteAuthException>()));
+      }
+      final api =
+          HttpBatteryApi(MockClient((_) async => http.Response('', 500)));
+      await expectLater(
+          api.batteries(_ok), throwsA(isA<http.ClientException>()));
+    });
+  });
+
+  test('endereco: https sempre; http so no modo dev', () {
+    expect(RemoteConfig.checkUrl('https://api.exemplo.com'), isNull);
+    expect(RemoteConfig.checkUrl('http://192.168.15.18:8000'),
+        isNotNull); // testes nao sao dev
+    expect(RemoteConfig.checkUrl('api.exemplo.com'), isNotNull);
+  });
+
+  group('RemoteBmsClient', () {
+    late FakeApi api;
+    late RemoteBmsClient c;
+    setUp(() => api = FakeApi());
     tearDown(() => c.dispose());
 
-    test('sem usuario e senha: pede configuracao e nao conecta', () async {
-      c = RemoteBmsClient(t, MemoryConfig());
+    test('sem endereco e token: pede configuracao e nao consulta', () async {
+      c = RemoteBmsClient(api, MemoryConfig());
       await c.setActive(true);
       expect(c.state, RemoteState.notConfigured);
-      expect(t.configs, isEmpty);
+      expect(api.calls, isEmpty);
     });
 
-    test('conecta, assina so os topicos de leitura e recebe dados', () async {
-      c = RemoteBmsClient(t, MemoryConfig(_ok));
-      await c.setActive(true);
-      await pumpEventQueue();
-      expect(c.state, RemoteState.connected);
-      expect(t.topics, ['amphere/bms/+', 'amphere/esp32/status']);
-      t.links.single.out
-        ..add(('amphere/esp32/status', 'online'))
-        ..add(('amphere/bms/aux', kAuxJson))
-        ..add(('amphere/bms/aux', 'lixo')) // ignorado, mantem a anterior
-        ..add(('amphere/outra/coisa', kAuxJson)); // fora do padrao
-      await pumpEventQueue();
-      expect(c.espOnline, isTrue);
-      expect(c.readings.keys, ['aux']);
-      expect(c.readings['aux']!.soc, 100);
-    });
-
-    test('testamento do ESP32 marca offline', () async {
-      c = RemoteBmsClient(t, MemoryConfig(_ok));
-      await c.setActive(true);
-      await pumpEventQueue();
-      t.links.single.out.add(('amphere/esp32/status', 'offline'));
-      await pumpEventQueue();
-      expect(c.espOnline, isFalse);
-    });
-
-    test('senha recusada: para de tentar', () async {
-      t.failWith = const RemoteAuthException();
-      c = RemoteBmsClient(t, MemoryConfig(_ok));
-      await c.setActive(true);
-      await pumpEventQueue();
-      expect(c.state, RemoteState.authFailed);
-      expect(t.configs, hasLength(1));
-      // voltar a tela nao insiste com a mesma senha
-      await c.setActive(false);
-      await c.setActive(true);
-      await pumpEventQueue();
-      expect(t.configs, hasLength(1));
-    });
-
-    test('nova senha salva reconecta', () async {
-      t.failWith = const RemoteAuthException();
-      final store = MemoryConfig(_ok);
-      c = RemoteBmsClient(t, store);
-      await c.setActive(true);
-      await pumpEventQueue();
-      t.failWith = null;
-      await c.saveConfig(const RemoteConfig(user: 'amphere', password: 'nova'));
-      await pumpEventQueue();
-      expect(c.state, RemoteState.connected);
-      expect(store.value.password, 'nova');
-      expect(t.configs.last.password, 'nova');
-    });
-
-    test('queda da conexao: reconecta sozinho', () {
+    test('consulta ao abrir e de novo a cada 15 s', () {
       fakeAsync((async) {
-        c = RemoteBmsClient(t, MemoryConfig(_ok));
+        api.result = parse(auxJson(DateTime.now()));
+        c = RemoteBmsClient(api, MemoryConfig(_ok));
         c.setActive(true);
         async.flushMicrotasks();
-        expect(t.links, hasLength(1));
-        t.links.first.drop();
+        expect(c.state, RemoteState.connected);
+        expect(c.batteries.single.latest!.soc, 100);
+        expect(api.calls, hasLength(1));
+        async.elapse(const Duration(seconds: 15));
+        expect(api.calls, hasLength(2));
+        // fora da tela: para de consultar
+        c.setActive(false);
+        async.elapse(const Duration(minutes: 1));
+        expect(api.calls, hasLength(2));
+      });
+    });
+
+    test('falha de rede: avisa, mantem os dados e tenta de novo', () {
+      fakeAsync((async) {
+        api.result = parse(auxJson(DateTime.now()));
+        c = RemoteBmsClient(api, MemoryConfig(_ok));
+        c.setActive(true);
         async.flushMicrotasks();
+        api.failWith = http.ClientException('sem rede');
+        async.elapse(const Duration(seconds: 15));
         expect(c.state, RemoteState.lost);
-        async.elapse(const Duration(seconds: 3));
-        expect(t.links, hasLength(2));
+        expect(c.batteries, hasLength(1));
+        api.failWith = null;
+        async.elapse(const Duration(seconds: 5));
         expect(c.state, RemoteState.connected);
       });
     });
 
-    test('sair da tela fecha a conexao', () async {
-      c = RemoteBmsClient(t, MemoryConfig(_ok));
+    test('token recusado: para de tentar ate trocar', () async {
+      api.failWith = const RemoteAuthException();
+      final store = MemoryConfig(_ok);
+      c = RemoteBmsClient(api, store);
       await c.setActive(true);
       await pumpEventQueue();
+      expect(c.state, RemoteState.authFailed);
       await c.setActive(false);
+      await c.setActive(true);
       await pumpEventQueue();
-      expect(t.links.single.wasClosed, isTrue);
-      expect(c.state, RemoteState.idle);
+      expect(api.calls, hasLength(1));
+
+      api.failWith = null;
+      await c.saveConfig(const RemoteConfig(
+          apiUrl: 'https://api.exemplo.com', token: 'amp_novo'));
+      await pumpEventQueue();
+      expect(c.state, RemoteState.connected);
+      expect(store.value.token, 'amp_novo');
+      expect(api.calls.last.token, 'amp_novo');
     });
 
     test('leitura velha e marcada como desatualizada', () {
-      c = RemoteBmsClient(t, MemoryConfig(_ok));
-      final r = RemoteReading.parse('aux', kAuxJson);
-      expect(c.isStale(r, r.time!.add(const Duration(minutes: 1))), isFalse);
-      expect(c.isStale(r, r.time!.add(const Duration(minutes: 3))), isTrue);
+      c = RemoteBmsClient(api, MemoryConfig(_ok));
+      final r = parse(auxJson(DateTime(2026, 12, 30, 15))).single.latest!;
+      expect(c.isStale(r, DateTime(2026, 12, 30, 15, 1)), isFalse);
+      expect(c.isStale(r, DateTime(2026, 12, 30, 15, 3)), isTrue);
     });
   });
 
@@ -208,29 +227,32 @@ void main() {
         tester.view.physicalSize = size * 3;
         tester.view.devicePixelRatio = 3;
         addTearDown(tester.view.reset);
-        final t = FakeRemote();
-        final r = RemoteBmsClient(t, MemoryConfig(_ok));
+        final api = FakeApi()..result = parse(auxJson(DateTime.now()));
+        final r = RemoteBmsClient(api, MemoryConfig(_ok));
         final bt = JkClient(FakeTransport(), MemoryStore(const []));
         await tester.pumpWidget(MaterialApp(
             home: BatteryScreen(client: bt, remote: r, active: true)));
         await tester.pump();
-        t.links.single.out
-          ..add(('amphere/esp32/status', 'online'))
-          ..add(('amphere/bms/aux', kAuxJson));
         await tester.pump();
-        expect(find.text('Internet'), findsOneWidget);
         expect(find.text('BPack AUX'), findsOneWidget);
         expect(find.text('100'), findsOneWidget);
-        expect(find.text('26,65 V'), findsOneWidget);
-        expect(find.text('Δ 1 mV'), findsOneWidget);
+        expect(find.text('26,64 V'), findsOneWidget);
+        expect(find.text('104,6 de 105 Ah'), findsOneWidget);
+        expect(find.text('Desligada'), findsOneWidget); // descarga
         expect(tester.takeException(), isNull);
 
-        // Bluetooth: solta a internet e mostra a tela de sempre
+        // velha: aviso em linha propria, sem estourar a largura
+        api.result = parse(
+            auxJson(DateTime.now().subtract(const Duration(minutes: 10))));
+        await r.refresh();
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('desatualizada'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
         await tester.tap(find.text('Bluetooth'));
         await tester.pump();
-        expect(t.links.single.wasClosed, isTrue);
         expect(find.text('Procurar bateria'), findsOneWidget);
-        expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(const SizedBox());
         r.dispose();
@@ -238,30 +260,40 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
 
-      testWidgets(
-          'internet sem acesso: pede usuario e senha (${size.width.toInt()})',
+      testWidgets('sem acesso: pede endereco e token (${size.width.toInt()})',
           (tester) async {
         tester.view.physicalSize = size * 3;
         tester.view.devicePixelRatio = 3;
         addTearDown(tester.view.reset);
-        final t = FakeRemote();
+        final api = FakeApi();
         final store = MemoryConfig();
-        final r = RemoteBmsClient(t, store);
+        final r = RemoteBmsClient(api, store);
         final bt = JkClient(FakeTransport(), MemoryStore(const []));
         await tester.pumpWidget(MaterialApp(
             home: BatteryScreen(client: bt, remote: r, active: true)));
         await tester.pump();
-        expect(find.text('Acesso ao servidor'), findsOneWidget);
+        expect(find.text('Acesso à API'), findsOneWidget);
+        // http fora do modo dev e recusado
         await tester.enterText(
-            find.widgetWithText(TextField, 'Usuário'), 'amphere');
+            find.widgetWithText(TextField, 'Endereço da API'),
+            'http://192.168.15.18:8000');
         await tester.enterText(
-            find.widgetWithText(TextField, 'Senha'), 'segredo');
+            find.widgetWithText(TextField, 'Token'), 'amp_x');
+        await tester.pump();
+        await tester.tap(find.text('Conectar'));
+        await tester.pump();
+        expect(find.textContaining('Use https://'), findsOneWidget);
+        expect(api.calls, isEmpty);
+
+        await tester.enterText(
+            find.widgetWithText(TextField, 'Endereço da API'),
+            'https://api.exemplo.com');
         await tester.pump();
         await tester.tap(find.text('Conectar'));
         await tester.pump();
         await tester.pump();
-        expect(store.value.user, 'amphere');
-        expect(t.configs.single.password, 'segredo');
+        expect(store.value.token, 'amp_x');
+        expect(api.calls.single.apiUrl, 'https://api.exemplo.com');
         expect(tester.takeException(), isNull);
 
         await tester.pumpWidget(const SizedBox());

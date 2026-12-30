@@ -22,3 +22,6 @@ mobile/build/
 mobile/.flutter-plugins
 mobile/.flutter-plugins-dependencies
 esp32/*.bin
+
+# Modo dev do app (token de leitor local)
+mobile/dev.json

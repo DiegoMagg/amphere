@@ -18,9 +18,8 @@ final api = SiseliApi();
 /// BMS da bateria (Bluetooth, sem nuvem).
 final bms = JkClient(BleBmsTransport(), PrefsBmsDeviceStore());
 
-/// BMS pela internet: leituras do ESP32 no EMQX (sem a nuvem Siseli).
-final bmsRemote =
-    RemoteBmsClient(MqttRemoteTransport(), PrefsRemoteConfigStore());
+/// BMS pela internet: leituras do ESP32 guardadas na API (web/), sem a nuvem Siseli.
+final bmsRemote = RemoteBmsClient(HttpBatteryApi(), PrefsRemoteConfigStore());
 
 class AmphereApp extends StatelessWidget {
   const AmphereApp({super.key});
