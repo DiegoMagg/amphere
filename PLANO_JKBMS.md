@@ -32,7 +32,7 @@ Passos da conexão (Fases 1, 2 e início da 3): [`PLANO_BMS_CONEXAO.md`](PLANO_B
 - [x] Modelo, hardware, software e nº de células.
 - [x] Captura do tráfego do app oficial pelo log HCI.
 - [x] Mapa de campos em `analysis/JKBMS_PROTOCOLO.md`.
-- [x] Quadros reais em `app/test/fixtures/jkbms/`, sem senhas nem número de série.
+- [x] Quadros reais em `mobile/test/fixtures/jkbms/`, sem senhas nem número de série.
 - [ ] Captura com a bateria **carregando** e **descarregando** (hoje só temos corrente 0).
 - [ ] Conferir os números com a tela do app JK.
 
@@ -43,13 +43,13 @@ As duas pendências não bloqueiam as Fases 1 e 2. Até a captura, corrente e po
 comunidade e aparecem na tela como "não validadas".
 
 ### Fase 1 — Protocolo em Dart (puro, sem Bluetooth)
-- [ ] `app/lib/bms/jk_protocol.dart`:
+- [ ] `mobile/lib/bms/jk_protocol.dart`:
   - `buildRequest(cmd)`, aceitando só `0x96` e `0x97`;
   - `JkFrameAssembler`: recebe notificações e devolve quadros de 300 bytes com CRC válido;
   - `BmsSnapshot`, `BmsInfo` e `BmsSettings`, com suas funções de decodificação;
   - sensores ausentes (`-2000`) viram `null`; T4/T5 ignorados no software < 14;
   - senhas e número de série nunca são decodificados.
-- [ ] `app/test/jk_protocol_test.dart` com as fixtures: quadros inteiros, fragmentação real, quadro
+- [ ] `mobile/test/jk_protocol_test.dart` com as fixtures: quadros inteiros, fragmentação real, quadro
       cortado, CRC errado, lixo antes do cabeçalho, confirmação `C8` no meio.
 
 **Pronto quando:** os testes reproduzem os valores documentados (8 células, 105 Ah, SOC 100 %, ~26,65 V).
@@ -61,7 +61,7 @@ comunidade e aparecem na tela como "não validadas".
       localização em segundo plano.
 - [ ] Interface `BmsTransport` (procurar, conectar, notificações, escrever), com a implementação real e
       uma falsa que reproduz as fixtures. Permite testar e desenhar a tela sem a bateria.
-- [ ] `app/lib/bms/jk_client.dart`: conectar → notificações em `FFE1` → `0x97` → verificar software ≥ 11
+- [ ] `mobile/lib/bms/jk_client.dart`: conectar → notificações em `FFE1` → `0x97` → verificar software ≥ 11
       → `0x96` → `Stream<BmsSnapshot>`.
 - [ ] Sem quadro por 5 s: reenviar `0x96`; por 10 s: reconectar, com espera crescente (2, 5, 15, 30 s).
       Na captura a conexão caiu sozinha uma vez, por falta de sinal.
@@ -72,7 +72,7 @@ comunidade e aparecem na tela como "não validadas".
 **Pronto quando:** no POCO, recebe dados por 10 min e volta sozinho após sair e entrar no app.
 
 ### Fase 3 — Tela da bateria
-- [ ] Nova aba **Bateria** em `HomeShell` (`app/lib/main.dart`), fora do `_needDevice`, que depende da nuvem.
+- [ ] Nova aba **Bateria** em `HomeShell` (`mobile/lib/main.dart`), fora do `_needDevice`, que depende da nuvem.
 - [ ] Atalho "Ver bateria por Bluetooth" na tela de login, para uso sem conta ou sem internet.
 - [ ] A `IndexedStack` cria todas as abas ao abrir: a conexão só começa quando a aba fica visível.
 - [ ] Topo: SOC, tensão, corrente e potência, com "Carregando" / "Descarregando" / "Em repouso".

@@ -1,0 +1,39 @@
+# API + Postgres. Configuracao em .env (copie de .env.example).
+#   docker compose up -d --build
+#   docker compose exec api python -m app.cli novo-dispositivo esp32-baterias
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: amphere
+      POSTGRES_USER: amphere
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U amphere -d amphere"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # sem "ports": o banco so e acessivel pela API, na rede interna do compose
+
+  api:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://amphere:${POSTGRES_PASSWORD}@db:5432/amphere
+      DOCS_ENABLED: ${DOCS_ENABLED:-false}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    # Por padrao so o proprio servidor alcanca a API (o proxy reverso com HTTPS fica na frente).
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
+
+volumes:
+  db-data:

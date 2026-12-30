@@ -20,11 +20,11 @@ BatteryScreen  →  JkClient  →  BmsTransport  →  BMS
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `app/lib/bms/jk_protocol.dart` | Pedidos, remontagem, CRC e decodificação. Sem Flutter nem Bluetooth |
-| `app/lib/bms/bms_transport.dart` | Interface `BmsTransport` e a implementação com `universal_ble` |
-| `app/lib/bms/jk_client.dart` | Sequência de conexão, estados, reconexão |
-| `app/lib/bms/battery_screen.dart` | Aba Bateria |
-| `app/test/jk_protocol_test.dart`, `jk_client_test.dart` | Testes com os quadros reais |
+| `mobile/lib/bms/jk_protocol.dart` | Pedidos, remontagem, CRC e decodificação. Sem Flutter nem Bluetooth |
+| `mobile/lib/bms/bms_transport.dart` | Interface `BmsTransport` e a implementação com `universal_ble` |
+| `mobile/lib/bms/jk_client.dart` | Sequência de conexão, estados, reconexão |
+| `mobile/lib/bms/battery_screen.dart` | Aba Bateria |
+| `mobile/test/jk_protocol_test.dart`, `jk_client_test.dart` | Testes com os quadros reais |
 
 O `universal_ble` só aparece em `bms_transport.dart`: trocar de biblioteca não afeta o resto.
 

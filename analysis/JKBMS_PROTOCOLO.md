@@ -149,7 +149,7 @@ A confirmação `C8` indica recebimento, não que o valor foi aplicado: reler co
 
 ## Fixtures
 
-Em `app/test/fixtures/jkbms/` (hexadecimal; linhas com `#` são comentários):
+Em `mobile/test/fixtures/jkbms/` (hexadecimal; linhas com `#` são comentários):
 `cell_info.hex`, `settings.hex`, `device_info.hex` (senhas e série anonimizadas, CRC recalculado) e
 `cell_info_notifications.hex` (fragmentação real de 3 quadros).
 

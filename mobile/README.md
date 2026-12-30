@@ -10,7 +10,7 @@ Siseli com a sua própria conta.
 - Para gerar APK: Android SDK (o `flutter doctor` guia a instalação).
 
 ## Build e execução
-Dentro desta pasta (`app/`):
+Dentro desta pasta (`mobile/`):
 
 ```powershell
 # 1) Gera as pastas de plataforma (android/). NAO sobrescreve pubspec.yaml nem lib/.

@@ -17,8 +17,8 @@ __pycache__/
 *.pyc
 
 # Flutter / build
-app/.dart_tool/
-app/build/
-app/.flutter-plugins
-app/.flutter-plugins-dependencies
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
 esp32/*.bin

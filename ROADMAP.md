@@ -9,8 +9,8 @@
 - [x] Engenharia reversa do app (Flutter/blutter) → protocolo documentado em `analysis/PROTOCOLO.md`.
 - [x] Algoritmo de assinatura `IOT-Open-Sign` confirmado: **md5(hmac_sha256)** (`client/siseli_probe.py`).
 - [x] **API validada com conta real**: login + station/list + device/list + state/latest (GET).
-- [x] Cliente de nuvem (Dart) em `app/lib/api.dart` com re-login automático.
-- [x] App Android leve (`app/`): login + painel com geração agora/hoje/total, solar, bateria, rede, carga.
+- [x] Cliente de nuvem (Dart) em `mobile/lib/api.dart` com re-login automático.
+- [x] App Android leve (`mobile/`): login + painel com geração agora/hoje/total, solar, bateria, rede, carga.
 - [ ] Gerar o APK (`flutter build apk`) e testar no aparelho.
 - [x] Painel web (Python, `client/webtest.py`): gráfico geração × consumo por dia.
 - [x] Configuração do inversor no painel web (branch `inverter-config`): lista de parâmetros do servidor,
