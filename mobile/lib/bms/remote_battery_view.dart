@@ -220,7 +220,7 @@ class _BatteryCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(16)),
           child: Text(
               'A BMS indica alarme (código 0x${r.errorBits!.toRadixString(16).toUpperCase()}). '
-              'Veja os detalhes pelo Bluetooth.'),
+              'Veja os detalhes no app JK BMS.'),
         ),
       const SizedBox(height: 16),
       Row(

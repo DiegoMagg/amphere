@@ -1,15 +1,12 @@
 import 'dart:convert';
 
 import 'package:amphere/bms/battery_screen.dart';
-import 'package:amphere/bms/jk_client.dart';
 import 'package:amphere/bms/remote_bms.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-
-import 'jk_fakes.dart';
 
 /// Resposta real de GET /api/v1/batteries (BPack AUX, 2026-12-30), com a hora trocada.
 String auxJson(DateTime measuredAt) => jsonEncode([
@@ -281,9 +278,8 @@ void main() {
         addTearDown(tester.view.reset);
         final api = FakeApi()..result = parse(auxJson(DateTime.now()));
         final r = RemoteBmsClient(api, MemoryConfig(_ok));
-        final bt = JkClient(FakeTransport(), MemoryStore(const []));
-        await tester.pumpWidget(MaterialApp(
-            home: BatteryScreen(client: bt, remote: r, active: true)));
+        await tester.pumpWidget(
+            MaterialApp(home: BatteryScreen(remote: r, active: true)));
         await tester.pump();
         await tester.pump();
         expect(find.text('BPack AUX'), findsOneWidget);
@@ -302,13 +298,10 @@ void main() {
         expect(find.textContaining('desatualizada'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        await tester.tap(find.text('Bluetooth'));
-        await tester.pump();
-        expect(find.text('Procurar bateria'), findsOneWidget);
+        expect(find.text('Bluetooth'), findsNothing);
 
         await tester.pumpWidget(const SizedBox());
         r.dispose();
-        bt.dispose();
         await tester.pump(const Duration(seconds: 1));
       });
 
@@ -320,9 +313,8 @@ void main() {
         final api = FakeApi();
         final store = MemoryConfig();
         final r = RemoteBmsClient(api, store);
-        final bt = JkClient(FakeTransport(), MemoryStore(const []));
-        await tester.pumpWidget(MaterialApp(
-            home: BatteryScreen(client: bt, remote: r, active: true)));
+        await tester.pumpWidget(
+            MaterialApp(home: BatteryScreen(remote: r, active: true)));
         await tester.pump();
         expect(find.text('Acesso à API'), findsOneWidget);
         // http fora do modo dev e recusado
@@ -350,7 +342,6 @@ void main() {
 
         await tester.pumpWidget(const SizedBox());
         r.dispose();
-        bt.dispose();
         await tester.pump(const Duration(seconds: 1));
       });
     }

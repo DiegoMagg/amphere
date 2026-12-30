@@ -2,8 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api.dart';
 import 'bms/battery_screen.dart';
-import 'bms/bms_transport.dart';
-import 'bms/jk_client.dart';
 import 'bms/remote_bms.dart';
 import 'config.dart';
 import 'history.dart';
@@ -14,9 +12,6 @@ import 'wordmark.dart';
 void main() => runApp(const AmphereApp());
 
 final api = SiseliApi();
-
-/// BMS da bateria (Bluetooth, sem nuvem).
-final bms = JkClient(BleBmsTransport(), PrefsBmsDeviceStore());
 
 /// BMS pela internet: leituras do ESP32 guardadas na API (web/), sem a nuvem Siseli.
 final bmsRemote = RemoteBmsClient(HttpBatteryApi(), PrefsRemoteConfigStore());
@@ -202,15 +197,12 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  // a bateria nao depende da conta Siseli (Bluetooth ou ESP32)
+                  // a bateria nao depende da conta Siseli (vem do ESP32 pela API)
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(
                         builder: (_) => BatteryScreen(
-                            client: bms,
-                            remote: bmsRemote,
-                            active: true,
-                            standalone: true),
+                            remote: bmsRemote, active: true, standalone: true),
                       ),
                     ),
                     icon: const Icon(Icons.battery_std, color: Colors.white70),
@@ -345,8 +337,7 @@ class _HomeShellState extends State<HomeShell> {
           Dashboard(active: _index == 0),
           _needDevice((id) => HistoryScreen(api: api, deviceId: id)),
           // nao depende da nuvem; so conecta quando a aba esta visivel
-          BatteryScreen(
-              client: bms, remote: bmsRemote, active: _index == _batteryTab),
+          BatteryScreen(remote: bmsRemote, active: _index == _batteryTab),
           _needDevice(
               (id) => ConfigScreen(api: api, deviceId: id, onLogout: _logout)),
         ],
