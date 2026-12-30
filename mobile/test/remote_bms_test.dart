@@ -216,8 +216,13 @@ void main() {
       expect(c.isStale(r, DateTime(2026, 12, 30, 15, 3)), isTrue);
     });
 
+    const principal =
+        RemoteInverter('Inversor principal', '486571092704460800');
+    const auxInv = RemoteInverter('Inversor AUX');
+
     RemoteBattery bat(
-            String name, int soc, double? rem, double? cap, DateTime at) =>
+            String name, int soc, double? rem, double? cap, DateTime at,
+            [RemoteInverter? inv]) =>
         RemoteBattery(
             name,
             name,
@@ -229,27 +234,60 @@ void main() {
                 soc: soc,
                 remainingAh: rem,
                 capacityAh: cap,
-                cellsMv: const [3300]));
+                cellsMv: const [3300]),
+            inv);
 
     test('carga do banco: media ponderada pela capacidade, so leituras atuais',
         () {
       final now = DateTime(2026, 12, 30, 15);
       c = RemoteBmsClient(api, MemoryConfig(_ok));
-      expect(c.bankSoc(now), isNull);
+      expect(c.bankSoc(c.batteries, now), isNull);
       c.batteries = [
         bat('AUX', 100, 105, 105, now),
         bat('BPack 1', 50, 140, 280, now),
         bat('velha', 0, 0, 280, now.subtract(const Duration(minutes: 10))),
       ];
       // (105 + 140) / (105 + 280) = 63,6 %; a velha fica de fora
-      expect(c.bankSoc(now), closeTo(63.6, 0.1));
-      expect(c.liveCount(now), 2);
+      expect(c.bankSoc(c.batteries, now), closeTo(63.6, 0.1));
+      expect(c.live(c.batteries, now), hasLength(2));
       // sem capacidade em alguma: media simples
       c.batteries = [
         bat('A', 100, null, null, now),
         bat('B', 50, 140, 280, now)
       ];
-      expect(c.bankSoc(now), 75);
+      expect(c.bankSoc(c.batteries, now), 75);
+    });
+
+    test('separa por inversor; Inicio usa so as do inversor da Siseli', () {
+      final now = DateTime(2026, 12, 30, 15);
+      c = RemoteBmsClient(api, MemoryConfig(_ok));
+      c.batteries = [
+        bat('BPack AUX', 100, 105, 105, now, auxInv),
+        bat('BPack 1', 50, 140, 280, now, principal),
+        bat('BPack 2', 70, 196, 280, now, principal),
+        bat('Nova', 10, 10, 100, now),
+      ];
+      expect(
+          c.groups.map(
+              (g) => '${g.$1?.name}: ${g.$2.map((b) => b.name).join(', ')}'),
+          [
+            'Inversor AUX: BPack AUX',
+            'Inversor principal: BPack 1, BPack 2',
+            'null: Nova',
+          ]);
+      final own = c.ofSiseli('486571092704460800');
+      expect(own.map((b) => b.name), ['BPack 1', 'BPack 2']);
+      expect(c.bankSoc(own, now), closeTo(60, 0.01)); // (140+196)/560
+      expect(c.ofSiseli(null), isEmpty);
+      expect(c.ofSiseli('outro'), isEmpty);
+    });
+
+    test('inversor no JSON da API', () {
+      c = RemoteBmsClient(api, MemoryConfig(_ok));
+      final j = jsonDecode(auxJson(DateTime.now())) as List;
+      expect(RemoteBattery.fromJson(j[0]).inverter, isNull);
+      j[0]['inverter'] = {'name': 'Inversor AUX', 'siseli_device_id': null};
+      expect(RemoteBattery.fromJson(j[0]).inverter, auxInv);
     });
 
     test('Inicio e Bateria: consulta enquanto alguma das duas estiver visivel',

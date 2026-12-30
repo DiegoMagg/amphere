@@ -98,13 +98,22 @@ class RemoteBatteryView extends StatelessWidget {
         ),
       );
 
+  // Uma secao por inversor: nome, carga media e as baterias dele.
   List<Widget> _cards() => [
-        for (final b in _c.batteries) ...[
-          const SizedBox(height: 16),
-          _BatteryCard(
-            battery: b,
-            stale: b.latest != null && _c.isStale(b.latest!),
+        for (final (inverter, list) in _c.groups) ...[
+          const SizedBox(height: 20),
+          _InverterHeader(
+            name: inverter?.name ?? 'Sem inversor',
+            soc: _c.bankSoc(list),
+            count: list.length,
           ),
+          for (final b in list) ...[
+            const SizedBox(height: 12),
+            _BatteryCard(
+              battery: b,
+              stale: b.latest != null && _c.isStale(b.latest!),
+            ),
+          ],
         ],
       ];
 
@@ -119,6 +128,40 @@ class RemoteBatteryView extends StatelessWidget {
             child: _AccessForm(client: _c, onSaved: () => Navigator.pop(ctx)),
           ),
         ),
+      );
+}
+
+class _InverterHeader extends StatelessWidget {
+  final String name;
+
+  /// Carga media das baterias com leitura atual; null se nenhuma tiver.
+  final double? soc;
+  final int count;
+  const _InverterHeader(
+      {required this.name, required this.soc, required this.count});
+
+  @override
+  Widget build(BuildContext context) => Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 20, fontWeight: FontWeight.w600)),
+                Text(count == 1 ? '1 bateria' : '$count baterias',
+                    style: const TextStyle(color: kMuted, fontSize: 13)),
+              ],
+            ),
+          ),
+          if (soc != null)
+            Text('${soc!.round()} %',
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+        ],
       );
 }
 

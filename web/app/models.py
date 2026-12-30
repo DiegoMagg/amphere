@@ -1,4 +1,4 @@
-"""Tabelas: dispositivos (credenciais), baterias e leituras."""
+"""Tabelas: dispositivos (credenciais), inversores, baterias e leituras."""
 from datetime import datetime
 
 from sqlalchemy import (
@@ -46,6 +46,23 @@ class Device(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Inverter(Base):
+    """Inversor onde as baterias estao ligadas. Cadastrado pela CLI.
+
+    siseli_device_id: o aparelho na nuvem Siseli, quando o inversor tem comunicacao
+    (o app usa para saber quais baterias pertencem ao inversor da tela Inicio).
+    """
+
+    __tablename__ = "inverters"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    siseli_device_id: Mapped[str | None] = mapped_column(String(32), unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class Battery(Base):
     """Uma BMS, identificada pelo endereco Bluetooth (nao muda; o nome e so exibicao)."""
 
@@ -54,6 +71,10 @@ class Battery(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     mac: Mapped[str] = mapped_column(String(17), unique=True)
     name: Mapped[str] = mapped_column(String(64))
+    # Inversor a que esta ligada (definido pela CLI; o ESP32 nao sabe)
+    inverter_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inverters.id", ondelete="SET NULL")
+    )
     # Ultimo dispositivo que enviou leitura desta bateria
     device_id: Mapped[int | None] = mapped_column(
         ForeignKey("devices.id", ondelete="SET NULL")
@@ -66,6 +87,7 @@ class Battery(Base):
     )
 
     device: Mapped[Device | None] = relationship()
+    inverter: Mapped[Inverter | None] = relationship()
 
 
 class Reading(Base):

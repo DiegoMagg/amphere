@@ -81,10 +81,20 @@ class ReadingOut(BaseModel):
     cells_mv: list[int]
 
 
+class InverterOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    # aparelho na nuvem Siseli (so o inversor com comunicacao tem)
+    siseli_device_id: str | None
+
+
 class BatteryOut(BaseModel):
     mac: str
     name: str
     last_seen_at: datetime
+    # null: bateria ainda nao ligada a um inversor (python -m app.cli ligar-bateria)
+    inverter: InverterOut | None
     latest: ReadingOut | None
 
 

@@ -100,13 +100,39 @@ class RemoteReading {
   int get lowest => cellsMv.isEmpty ? -1 : cellsMv.indexOf(cellsMv.reduce(min));
 }
 
+/// Inversor em que a bateria esta ligada (cadastrado na API).
+class RemoteInverter {
+  final String name;
+
+  /// Aparelho na nuvem Siseli; so o inversor com comunicacao tem.
+  final String? siseliDeviceId;
+  const RemoteInverter(this.name, [this.siseliDeviceId]);
+
+  static RemoteInverter? fromJson(Object? j) => j is Map && j['name'] is String
+      ? RemoteInverter(j['name'] as String, j['siseli_device_id']?.toString())
+      : null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RemoteInverter &&
+      other.name == name &&
+      other.siseliDeviceId == siseliDeviceId;
+
+  @override
+  int get hashCode => Object.hash(name, siseliDeviceId);
+}
+
 /// Uma BMS conhecida pela API (identificada pelo MAC Bluetooth).
 class RemoteBattery {
   final String mac;
   final String name;
   final DateTime lastSeen;
   final RemoteReading? latest;
-  const RemoteBattery(this.mac, this.name, this.lastSeen, this.latest);
+
+  /// Null: ainda nao ligada a um inversor na API.
+  final RemoteInverter? inverter;
+  const RemoteBattery(this.mac, this.name, this.lastSeen, this.latest,
+      [this.inverter]);
 
   factory RemoteBattery.fromJson(Map<String, dynamic> j) {
     final seen = DateTime.tryParse('${j['last_seen_at']}');
@@ -119,6 +145,7 @@ class RemoteBattery {
       j['name'] as String,
       seen.toLocal(),
       l is Map<String, dynamic> ? RemoteReading.fromJson(l) : null,
+      RemoteInverter.fromJson(j['inverter']),
     );
   }
 }
@@ -352,14 +379,39 @@ class RemoteBmsClient extends ChangeNotifier {
     _next = Timer(wait, () => unawaited(_poll(gen, failures)));
   }
 
-  /// Carga do banco (%): media das baterias com leitura atual, ponderada pela
-  /// capacidade (= Ah restantes / Ah totais). Sem capacidade de alguma, media
-  /// simples do SOC. Null se nenhuma bateria tiver leitura atual.
-  double? bankSoc([DateTime? now]) {
-    final live = [
-      for (final b in batteries)
-        if (b.latest != null && !isStale(b.latest!, now)) b.latest!
-    ];
+  /// Baterias agrupadas por inversor, na ordem da API (sem inversor por ultimo).
+  List<(RemoteInverter?, List<RemoteBattery>)> get groups {
+    final out = <(RemoteInverter?, List<RemoteBattery>)>[];
+    for (final b in batteries) {
+      final i = out.indexWhere((g) => g.$1 == b.inverter);
+      if (i < 0) {
+        out.add((b.inverter, [b]));
+      } else {
+        out[i].$2.add(b);
+      }
+    }
+    return out;
+  }
+
+  /// Baterias do inversor com este id na nuvem Siseli.
+  List<RemoteBattery> ofSiseli(String? deviceId) => deviceId == null
+      ? const []
+      : [
+          for (final b in batteries)
+            if (b.inverter?.siseliDeviceId == deviceId) b
+        ];
+
+  /// Leituras atuais (nao desatualizadas) destas baterias.
+  List<RemoteReading> live(Iterable<RemoteBattery> of, [DateTime? now]) => [
+        for (final b in of)
+          if (b.latest != null && !isStale(b.latest!, now)) b.latest!
+      ];
+
+  /// Carga do banco (%) das baterias [of]: media das leituras atuais, ponderada
+  /// pela capacidade (= Ah restantes / Ah totais). Sem capacidade de alguma,
+  /// media simples do SOC. Null se nenhuma tiver leitura atual.
+  double? bankSoc(Iterable<RemoteBattery> of, [DateTime? now]) {
+    final live = this.live(of, now);
     if (live.isEmpty) return null;
     if (live.every((r) =>
         r.remainingAh != null && r.capacityAh != null && r.capacityAh! > 0)) {
@@ -369,11 +421,6 @@ class RemoteBmsClient extends ChangeNotifier {
     }
     return live.fold(0.0, (s, r) => s + r.soc) / live.length;
   }
-
-  /// Quantas baterias entraram em [bankSoc].
-  int liveCount([DateTime? now]) => batteries
-      .where((b) => b.latest != null && !isStale(b.latest!, now))
-      .length;
 
   /// A leitura e velha demais para ser tratada como atual.
   bool isStale(RemoteReading r, [DateTime? now]) =>

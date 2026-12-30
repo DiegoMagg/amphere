@@ -10,12 +10,13 @@ from sqlalchemy.orm import aliased
 
 from .config import get_settings
 from .db import get_session
-from .models import Battery, Device, Reading
+from .models import Battery, Device, Inverter, Reading
 from .schemas import (
     BatteryOut,
     BatteryReadingIn,
     DeviceOut,
     IngestOut,
+    InverterOut,
     ReadingOut,
     ReadingsIn,
 )
@@ -128,18 +129,20 @@ async def list_batteries(
         .subquery(),
     )
     rows = await session.execute(
-        select(Battery, latest)
+        select(Battery, latest, Inverter)
         .outerjoin(latest, latest.battery_id == Battery.id)
-        .order_by(Battery.name)
+        .outerjoin(Inverter, Inverter.id == Battery.inverter_id)
+        .order_by(Inverter.name.nulls_last(), Battery.name)
     )
     return [
         BatteryOut(
             mac=b.mac,
             name=b.name,
             last_seen_at=b.last_seen_at,
+            inverter=InverterOut.model_validate(inv) if inv is not None else None,
             latest=ReadingOut.model_validate(r) if r is not None else None,
         )
-        for b, r in rows
+        for b, r, inv in rows
     ]
 
 

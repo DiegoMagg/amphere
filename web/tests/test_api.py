@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from sqlalchemy import func, select
 
 from app import crud
@@ -185,6 +186,44 @@ async def test_lista_baterias_com_ultima_leitura(client, device_token, reader_to
     assert b["mac"] == "C8:47:80:20:2A:50"
     assert b["latest"]["soc"] == 100
     assert b["latest"]["cells_mv"][4] == 3330
+    assert b["inverter"] is None
+
+
+async def test_baterias_por_inversor(client, session, device_token, reader_token, aux):
+    b1 = dict(aux, mac="AA:BB:CC:DD:EE:01", name="BPack 1")
+    nova = dict(aux, mac="AA:BB:CC:DD:EE:09", name="Nova")
+    await client.post(URL, json={"batteries": [aux, b1, nova]}, headers=auth(device_token))
+    await crud.create_inverter(session, "Inversor principal", "486571092704460800")
+    await crud.create_inverter(session, "Inversor AUX")
+    await crud.assign_battery(session, "aa:bb:cc:dd:ee:01", "Inversor principal")
+    await crud.assign_battery(session, aux["mac"], "Inversor AUX")
+
+    # a ligacao sobrevive as proximas leituras (o ESP32 nao sabe de inversor)
+    await client.post(URL, json={"batteries": [aux, b1]}, headers=auth(device_token))
+    r = await client.get("/api/v1/batteries", headers=auth(reader_token))
+    got = [(b["name"], b["inverter"]) for b in r.json()]
+    assert got == [
+        ("BPack AUX", {"name": "Inversor AUX", "siseli_device_id": None}),
+        ("BPack 1", {"name": "Inversor principal", "siseli_device_id": "486571092704460800"}),
+        ("Nova", None),  # sem inversor por ultimo
+    ]
+
+    groups = await crud.list_inverters(session)
+    assert [(i and i.name, [b.name for b in bs]) for i, bs in groups] == [
+        ("Inversor AUX", ["BPack AUX"]),
+        ("Inversor principal", ["BPack 1"]),
+        (None, ["Nova"]),
+    ]
+    await crud.assign_battery(session, aux["mac"], None)
+    assert (await session.scalar(select(Battery).where(Battery.name == "BPack AUX"))).inverter_id is None
+
+
+async def test_ligar_bateria_erros(session, client, device_token, aux):
+    await client.post(URL, json={"batteries": [aux]}, headers=auth(device_token))
+    with pytest.raises(LookupError):
+        await crud.assign_battery(session, "00:00:00:00:00:00", None)
+    with pytest.raises(LookupError):
+        await crud.assign_battery(session, aux["mac"], "Nao existe")
 
 
 async def test_historico(client, device_token, reader_token, aux):

@@ -39,6 +39,30 @@ async def _run(args: argparse.Namespace) -> int:
                         state = "revogado" if d.revoked_at else "ativo"
                         seen = d.last_seen_at.isoformat(timespec="seconds") if d.last_seen_at else "nunca"
                         print(f"{d.name:24} {d.kind:7} {state:9} {d.token_hint}…  ultimo acesso: {seen}")
+                case "novo-inversor":
+                    try:
+                        await crud.create_inverter(s, args.nome, args.siseli)
+                    except IntegrityError:
+                        print("Ja existe um inversor com esse nome ou id Siseli.", file=sys.stderr)
+                        return 1
+                    print(f"Inversor '{args.nome}' cadastrado.")
+                case "ligar-bateria":
+                    b = await crud.assign_battery(s, args.mac, args.inversor)
+                    print(f"{b.name} ({b.mac}) -> {args.inversor}")
+                case "desligar-bateria":
+                    b = await crud.assign_battery(s, args.mac, None)
+                    print(f"{b.name} ({b.mac}) sem inversor")
+                case "inversores":
+                    for inv, bats in await crud.list_inverters(s):
+                        if inv is None:
+                            print("(sem inversor)")
+                        else:
+                            siseli = f"  siseli {inv.siseli_device_id}" if inv.siseli_device_id else ""
+                            print(f"{inv.name}{siseli}")
+                        for b in bats:
+                            print(f"    {b.mac}  {b.name}")
+                        if not bats:
+                            print("    (nenhuma bateria)")
     except LookupError as e:
         print(e, file=sys.stderr)
         return 1
@@ -58,6 +82,14 @@ def main() -> int:
     ]:
         sub.add_parser(cmd, help=help_).add_argument("nome")
     sub.add_parser("listar", help="lista os cadastros")
+    inv = sub.add_parser("novo-inversor", help="cadastra um inversor")
+    inv.add_argument("nome")
+    inv.add_argument("--siseli", metavar="ID", help="deviceId na nuvem Siseli (inversor com comunicacao)")
+    lig = sub.add_parser("ligar-bateria", help="liga uma bateria (MAC) a um inversor")
+    lig.add_argument("mac")
+    lig.add_argument("inversor")
+    sub.add_parser("desligar-bateria", help="tira a bateria do inversor").add_argument("mac")
+    sub.add_parser("inversores", help="lista inversores e suas baterias")
     return asyncio.run(_run(p.parse_args()))
 
 

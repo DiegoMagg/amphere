@@ -36,6 +36,21 @@ docker compose exec api python -m app.cli trocar-token esp32-baterias   # o anti
 docker compose exec api python -m app.cli revogar esp32-baterias
 ```
 
+### Inversores
+
+Cada bateria pode ser ligada a um inversor; o app agrupa por inversor e, na tela
+Início, faz a média só das baterias do inversor que tem comunicação (o `--siseli`
+é o `id` do aparelho em `/device/list` da nuvem Siseli). A bateria aparece na API
+depois da primeira leitura do ESP32; só então dá para ligá-la.
+
+```sh
+docker compose exec api python -m app.cli novo-inversor "Inversor principal" --siseli 486571092704460800
+docker compose exec api python -m app.cli novo-inversor "Inversor AUX"
+docker compose exec api python -m app.cli ligar-bateria C8:47:80:20:2A:50 "Inversor AUX"
+docker compose exec api python -m app.cli desligar-bateria C8:47:80:20:2A:50
+docker compose exec api python -m app.cli inversores
+```
+
 ## Rodar
 
 ```sh

@@ -429,15 +429,17 @@ class _DashboardState extends State<Dashboard> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
-  /// Carga da bateria: media das BMS (API) com leitura atual; sem elas, o
-  /// valor estimado pelo inversor.
+  /// Baterias ligadas a este inversor (cadastro na API pelo id Siseli).
+  List<RemoteBattery> get _ownBatteries => bmsRemote.ofSiseli(_deviceId);
+
+  /// Carga da bateria: media das BMS deste inversor com leitura atual; sem
+  /// elas, o valor estimado pelo inversor.
   String get _battery {
-    final soc = bmsRemote.bankSoc();
+    final soc = bmsRemote.bankSoc(_ownBatteries);
     return soc == null ? _fv('batteryCapacity') : '${soc.round()} %';
   }
 
-  String get _batteryLabel =>
-      switch (bmsRemote.bankSoc() == null ? 0 : bmsRemote.liveCount()) {
+  String get _batteryLabel => switch (bmsRemote.live(_ownBatteries).length) {
         0 => 'Bateria (inversor)',
         1 => 'Bateria (BMS)',
         final n => 'Bateria (média de $n)',

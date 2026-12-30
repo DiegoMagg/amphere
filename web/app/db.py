@@ -1,6 +1,7 @@
 """Conexao com o Postgres (SQLAlchemy async + asyncpg)."""
 from collections.abc import AsyncIterator
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -33,12 +34,25 @@ async def dispose_engine() -> None:
 
 
 async def create_schema() -> None:
-    """Cria as tabelas que faltam. (Quando o esquema mudar, adotar Alembic.)"""
+    """Cria as tabelas que faltam e aplica as poucas mudancas de colunas.
+
+    create_all nao altera tabela que ja existe; por isso as colunas novas vao em
+    _UPGRADES (idempotente). Se as mudancas crescerem, adotar Alembic.
+    """
     from . import models  # noqa: F401  registra as tabelas
 
     assert _engine is not None
     async with _engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        for stmt in _UPGRADES:
+            await conn.execute(text(stmt))
+
+
+_UPGRADES = [
+    # 2026-12-30: baterias separadas por inversor
+    "ALTER TABLE batteries ADD COLUMN IF NOT EXISTS inverter_id INTEGER"
+    " REFERENCES inverters(id) ON DELETE SET NULL",
+]
 
 
 def session_factory() -> async_sessionmaker[AsyncSession]:

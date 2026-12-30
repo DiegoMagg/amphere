@@ -17,7 +17,7 @@ async def database():
     db.init_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
     await db.create_schema()
     async with db.session_factory()() as s:
-        await s.execute(text("TRUNCATE readings, batteries, devices RESTART IDENTITY CASCADE"))
+        await s.execute(text("TRUNCATE readings, batteries, inverters, devices RESTART IDENTITY CASCADE"))
         await s.commit()
     yield
     await db.dispose_engine()
