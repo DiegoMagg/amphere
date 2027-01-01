@@ -1,21 +1,19 @@
-"""Endpoints da API (v1)."""
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.dialects.postgresql import distinct_on, insert
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from .config import get_settings
 from .db import get_session
-from .models import Battery, Device, Inverter, Reading
+from .ingest import store_readings
+from .models import Battery, Inverter, Reading
 from .schemas import (
     BatteryInverterIn,
     BatteryOut,
-    BatteryReadingIn,
     DeviceOut,
     IngestOut,
     InverterDetailOut,
@@ -25,107 +23,39 @@ from .schemas import (
     ReadingOut,
     ReadingsIn,
 )
-from .security import require_admin, require_any, require_device, require_reader
+from .security import Principal, require_admin, require_any, require_device, require_reader
 
 router = APIRouter(prefix="/api/v1")
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 
-def _mv(volts: float | None) -> int | None:
-    return None if volts is None else round(volts * 1000)
-
-
-def _measured_at(r: BatteryReadingIn, index: int, now: datetime) -> datetime:
-    if r.ts is None:
-        return now
-    s = get_settings()
-    t = datetime.fromtimestamp(r.ts, UTC)
-    if t - now > timedelta(seconds=s.max_future_skew_s):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"batteries[{index}].ts: hora no futuro (relogio do dispositivo errado?)",
-        )
-    if now - t > timedelta(seconds=s.max_reading_age_s):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"batteries[{index}].ts: leitura antiga demais",
-        )
-    return t
-
-
-# ---------- ESP32 ----------
-
-
 @router.post(
     "/readings",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=IngestOut,
-    summary="ESP32 envia leituras (uma por bateria)",
+    summary="Amphere envia leituras (uma por bateria)",
 )
 async def post_readings(
     body: ReadingsIn,
     session: Session,
-    device: Annotated[Device, Depends(require_device)],
+    device: Annotated[Principal, Depends(require_device)],
 ) -> IngestOut:
     now = datetime.now(UTC)
-    # valida todas as horas antes de gravar qualquer coisa
-    times = [_measured_at(r, i, now) for i, r in enumerate(body.batteries)]
-
-    for r, measured_at in zip(body.batteries, times, strict=True):
-        battery_id = await session.scalar(
-            insert(Battery)
-            .values(mac=r.mac, name=r.name, device_id=device.id, last_seen_at=now)
-            .on_conflict_do_update(
-                index_elements=[Battery.mac],
-                set_={"name": r.name, "device_id": device.id, "last_seen_at": now},
-            )
-            .returning(Battery.id)
-        )
-        session.add(
-            Reading(
-                battery_id=battery_id,
-                device_id=device.id,
-                measured_at=measured_at,
-                received_at=now,
-                voltage=r.voltage,
-                current=r.current,
-                power=r.power,
-                soc=r.soc,
-                remaining_ah=r.remaining_ah,
-                capacity_ah=r.capacity_ah,
-                cycles=r.cycles,
-                delta_mv=_mv(r.delta_v),
-                average_cell_mv=_mv(r.average_cell_v),
-                mos_temp=r.mos_temp,
-                temp1=r.temp1,
-                temp2=r.temp2,
-                balancing_current=r.balancing_current,
-                charging=r.charging,
-                discharging=r.discharging,
-                balancing=r.balancing,
-                error_bits=r.error_bits,
-                cells_mv=[round(c * 1000) for c in r.cells],
-                extra=r.extras,
-            )
-        )
+    await store_readings(session, device, body.batteries, now)
     await session.commit()
     return IngestOut(accepted=len(body.batteries))
 
 
 @router.get("/me", response_model=DeviceOut, summary="Quem e o dono do token (e o tipo dele)")
-async def whoami(device: Annotated[Device, Depends(require_any)]) -> DeviceOut:
-    return DeviceOut(name=device.name, kind=device.kind)
-
-
-# ---------- app (leitura) ----------
+async def whoami(who: Annotated[Principal, Depends(require_any)]) -> DeviceOut:
+    return DeviceOut(name=who.name, kind=who.kind)
 
 
 @router.get("/batteries", response_model=list[BatteryOut], summary="Baterias e ultima leitura")
 async def list_batteries(
-    session: Session, _: Annotated[Device, Depends(require_reader)]
+    session: Session, who: Annotated[Principal, Depends(require_reader)]
 ) -> list[BatteryOut]:
-    # ultima leitura de cada bateria (DISTINCT ON do Postgres)
     latest = aliased(
         Reading,
         select(Reading)
@@ -137,6 +67,7 @@ async def list_batteries(
         select(Battery, latest, Inverter)
         .outerjoin(latest, latest.battery_id == Battery.id)
         .outerjoin(Inverter, Inverter.id == Battery.inverter_id)
+        .where(who.owns(Battery.owner_id), Battery.removed_at.is_(None))
         .order_by(Inverter.name.nulls_last(), Battery.name)
     )
     return [
@@ -159,14 +90,12 @@ async def list_batteries(
 async def battery_history(
     mac: str,
     session: Session,
-    _: Annotated[Device, Depends(require_reader)],
+    who: Annotated[Principal, Depends(require_reader)],
     since: datetime | None = None,
     until: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=5000)] = 500,
 ) -> list[Reading]:
-    battery = await session.scalar(select(Battery).where(Battery.mac == mac.upper()))
-    if battery is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="bateria nao encontrada")
+    battery = await _battery(session, who, mac)
     q = select(Reading).where(Reading.battery_id == battery.id)
     if since is not None:
         q = q.where(Reading.measured_at >= since)
@@ -176,11 +105,19 @@ async def battery_history(
     return list(await session.scalars(q))
 
 
-# ---------- inversores (cadastro manual pelo app; escrita so com token admin) ----------
+async def _battery(session: AsyncSession, who: Principal, mac: str) -> Battery:
+    battery = await session.scalar(
+        select(Battery).where(Battery.mac == mac.upper(), who.owns(Battery.owner_id))
+    )
+    if battery is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="bateria nao encontrada")
+    return battery
 
 
-async def _inverter(session: AsyncSession, inverter_id: int) -> Inverter:
-    inv = await session.get(Inverter, inverter_id)
+async def _inverter(session: AsyncSession, who: Principal, inverter_id: int) -> Inverter:
+    inv = await session.scalar(
+        select(Inverter).where(Inverter.id == inverter_id, who.owns(Inverter.owner_id))
+    )
     if inv is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="inversor nao encontrado")
     return inv
@@ -206,9 +143,11 @@ async def _detail(session: AsyncSession, inv: Inverter) -> InverterDetailOut:
 
 @router.get("/inverters", response_model=list[InverterDetailOut], summary="Inversores cadastrados")
 async def list_inverters(
-    session: Session, _: Annotated[Device, Depends(require_reader)]
+    session: Session, who: Annotated[Principal, Depends(require_reader)]
 ) -> list[InverterDetailOut]:
-    inverters = await session.scalars(select(Inverter).order_by(Inverter.name))
+    inverters = await session.scalars(
+        select(Inverter).where(who.owns(Inverter.owner_id)).order_by(Inverter.name)
+    )
     return [await _detail(session, i) for i in inverters]
 
 
@@ -219,9 +158,9 @@ async def list_inverters(
     summary="Cadastra um inversor",
 )
 async def create_inverter(
-    body: InverterIn, session: Session, _: Annotated[Device, Depends(require_admin)]
+    body: InverterIn, session: Session, who: Annotated[Principal, Depends(require_admin)]
 ) -> InverterDetailOut:
-    inv = Inverter(**body.model_dump())
+    inv = Inverter(owner_id=who.owner_id, **body.model_dump())
     session.add(inv)
     await _commit_unique(session)
     return await _detail(session, inv)
@@ -232,9 +171,9 @@ async def update_inverter(
     inverter_id: int,
     body: InverterPatch,
     session: Session,
-    _: Annotated[Device, Depends(require_admin)],
+    who: Annotated[Principal, Depends(require_admin)],
 ) -> InverterDetailOut:
-    inv = await _inverter(session, inverter_id)
+    inv = await _inverter(session, who, inverter_id)
     changes = body.model_dump(exclude_unset=True)
     for field in ("name", "battery_voltage", "peak_power_w", "rated_power_w"):
         if field in changes and changes[field] is None:
@@ -258,9 +197,9 @@ async def update_inverter(
     summary="Remove um inversor (as baterias dele ficam sem inversor)",
 )
 async def delete_inverter(
-    inverter_id: int, session: Session, _: Annotated[Device, Depends(require_admin)]
+    inverter_id: int, session: Session, who: Annotated[Principal, Depends(require_admin)]
 ) -> None:
-    inv = await _inverter(session, inverter_id)
+    inv = await _inverter(session, who, inverter_id)
     await session.execute(
         update(Battery).where(Battery.inverter_id == inv.id).values(inverter_id=None)
     )
@@ -277,12 +216,12 @@ async def set_battery_inverter(
     mac: str,
     body: BatteryInverterIn,
     session: Session,
-    _: Annotated[Device, Depends(require_admin)],
+    who: Annotated[Principal, Depends(require_admin)],
 ) -> BatteryOut:
-    battery = await session.scalar(select(Battery).where(Battery.mac == mac.upper()))
-    if battery is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="bateria nao encontrada")
-    inv = None if body.inverter_id is None else await _inverter(session, body.inverter_id)
+    battery = await _battery(session, who, mac)
+    inv = None if body.inverter_id is None else await _inverter(session, who, body.inverter_id)
+    if inv is not None and inv.owner_id != battery.owner_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="inversor nao encontrado")
     battery.inverter_id = None if inv is None else inv.id
     await session.commit()
     return BatteryOut(

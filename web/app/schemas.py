@@ -1,4 +1,3 @@
-"""Formatos de entrada e saida da API."""
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -10,13 +9,10 @@ CellV = Annotated[float, Field(ge=0, le=5)]
 
 
 class BatteryReadingIn(BaseModel):
-    """Uma leitura de uma BMS, como o ESP32 envia. Valores em V, A, W, Ah, °C."""
-
-    model_config = ConfigDict(extra="allow")  # campos novos vao para "extra"
+    model_config = ConfigDict(extra="allow")
 
     mac: Mac
-    name: Annotated[str, Field(min_length=1, max_length=64)]
-    # Hora da medicao em segundos Unix (sem relogio no ESP32: omitir)
+    name: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     ts: Annotated[int, Field(gt=0)] | None = None
 
     voltage: Annotated[float, Field(ge=0, le=100)]
@@ -50,6 +46,77 @@ class BatteryReadingIn(BaseModel):
 
 class ReadingsIn(BaseModel):
     batteries: Annotated[list[BatteryReadingIn], Field(min_length=1, max_length=16)]
+
+
+class FoundBattery(BaseModel):
+    mac: Mac
+    name: Annotated[str, Field(max_length=64)] = ""
+    rssi: Annotated[int, Field(ge=-128, le=20)]
+
+    @field_validator("mac")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.upper()
+
+
+class ScanReport(BaseModel):
+    id: int
+    done: bool
+    found: Annotated[list[FoundBattery], Field(max_length=16)] = []
+
+
+class SyncIn(BaseModel):
+    slots: Annotated[int, Field(ge=1, le=16)]
+    batteries: Annotated[list[BatteryReadingIn], Field(max_length=16)] = []
+    scan: ScanReport | None = None
+    hardware_id: Mac | None = None
+
+
+class RegisterIn(BaseModel):
+    code: Annotated[str, Field(min_length=1, max_length=128)]
+    hardware_id: Mac
+
+
+class RegisterOut(BaseModel):
+    token: str
+
+
+class PairingCodeOut(BaseModel):
+    id: int
+    code: str
+    expires_at: datetime
+
+
+class PairingCodeStatusOut(BaseModel):
+    status: Literal["waiting", "done", "expired"]
+    device_id: int | None
+
+
+class SyncOut(BaseModel):
+    scan: int
+    batteries: list[str]
+
+
+class PairIn(BaseModel):
+    mac: Mac
+
+
+class PairedBattery(BaseModel):
+    mac: str
+    name: str
+
+
+class PairingDeviceOut(BaseModel):
+    id: int
+    name: str
+    online: bool
+    slots: int | None
+    batteries: list[PairedBattery]
+
+
+class ScanOut(BaseModel):
+    status: Literal["idle", "waiting", "scanning", "done", "expired"]
+    found: list[FoundBattery]
 
 
 class IngestOut(BaseModel):
@@ -93,15 +160,12 @@ def _check_power(peak: int | None, rated: int | None) -> None:
 
 
 class InverterIn(BaseModel):
-    """Cadastro de inversor (feito pelo app com token admin, ou pela CLI)."""
-
     model_config = ConfigDict(extra="forbid")
 
     name: InverterName
     battery_voltage: BankVoltage
     peak_power_w: Watts
     rated_power_w: Watts
-    # aparelho na nuvem Siseli, se o inversor tiver comunicacao
     siseli_device_id: SiseliId | None = None
 
     @model_validator(mode="after")
@@ -111,8 +175,6 @@ class InverterIn(BaseModel):
 
 
 class InverterPatch(BaseModel):
-    """Alteracao parcial: so os campos enviados mudam (siseli_device_id null desliga)."""
-
     model_config = ConfigDict(extra="forbid")
 
     name: InverterName | None = None
@@ -123,8 +185,6 @@ class InverterPatch(BaseModel):
 
 
 class BatteryInverterIn(BaseModel):
-    """Liga a bateria a um inversor (null tira de qualquer inversor)."""
-
     inverter_id: int | None
 
 
@@ -133,7 +193,6 @@ class InverterOut(BaseModel):
 
     id: int
     name: str
-    # aparelho na nuvem Siseli (so o inversor com comunicacao tem)
     siseli_device_id: str | None
     battery_voltage: int | None
     peak_power_w: int | None
@@ -141,20 +200,17 @@ class InverterOut(BaseModel):
 
 
 class InverterDetailOut(InverterOut):
-    batteries: list[str]  # MACs das baterias ligadas
+    batteries: list[str]
 
 
 class BatteryOut(BaseModel):
     mac: str
     name: str
     last_seen_at: datetime
-    # null: bateria ainda nao ligada a um inversor (python -m app.cli ligar-bateria)
     inverter: InverterOut | None
     latest: ReadingOut | None
 
 
 class DeviceOut(BaseModel):
-    """Para o proprio dispositivo conferir quem a API acha que ele e."""
-
     name: str
     kind: str

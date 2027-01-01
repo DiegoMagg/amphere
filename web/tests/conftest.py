@@ -7,17 +7,18 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.pool import NullPool
 
-from app import crud, db
+from app import crud, db, ratelimit
 from app.main import create_app
 
 
 @pytest_asyncio.fixture
 async def database():
-    # NullPool: cada teste tem seu proprio loop; nada de conexao reaproveitada entre eles
+    for limiter in ratelimit.ALL:
+        limiter.clear()
     db.init_engine(os.environ["DATABASE_URL"], poolclass=NullPool)
     await db.create_schema()
     async with db.session_factory()() as s:
-        await s.execute(text("TRUNCATE readings, batteries, inverters, devices RESTART IDENTITY CASCADE"))
+        await s.execute(text("TRUNCATE readings, batteries, inverters, devices, users RESTART IDENTITY CASCADE"))
         await s.commit()
     yield
     await db.dispose_engine()
@@ -31,7 +32,6 @@ async def session(database):
 
 @pytest_asyncio.fixture
 async def client(database):
-    # o ASGITransport nao roda o lifespan; o banco ja foi iniciado acima
     async with AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://t") as c:
         yield c
 
@@ -54,7 +54,6 @@ def auth(token: str) -> dict:
 
 @pytest.fixture
 def aux() -> dict:
-    """Leitura da BPack AUX como o ESP32 envia (valores reais de 2026-12-30)."""
     return {
         "mac": "c8:47:80:20:2a:50",
         "name": "BPack AUX",

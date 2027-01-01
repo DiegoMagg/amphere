@@ -1,0 +1,21 @@
+name: Development
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize]
+    paths:
+      - web/**
+      - template.yml
+      - .github/workflows/**
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Run test suite
+        run: make api-test
