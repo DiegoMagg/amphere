@@ -149,7 +149,8 @@ A confirmação `C8` indica recebimento, não que o valor foi aplicado: reler co
 
 ## Fixtures
 
-Em `mobile/test/fixtures/jkbms/` (hexadecimal; linhas com `#` são comentários):
+Saíram do repositório com o Bluetooth do app; estão no histórico do git (antes do commit `e73c661`),
+em `mobile/test/fixtures/jkbms/` (hexadecimal; linhas com `#` são comentários):
 `cell_info.hex`, `settings.hex`, `device_info.hex` (senhas e série anonimizadas, CRC recalculado) e
 `cell_info_notifications.hex` (fragmentação real de 3 quadros).
 

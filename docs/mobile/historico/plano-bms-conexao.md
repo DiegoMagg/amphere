@@ -1,10 +1,14 @@
 # Plano — conexão com a BMS (branch `bms-conexao`)
 
+> **Histórico.** A leitura por Bluetooth direto do celular saiu do app em 2026-12-30 (commit `e73c661`).
+> Hoje quem lê a BMS é o [ESP32](../../esp32/README.md). Os arquivos `jk_*.dart`, `bms_transport.dart` e
+> as fixtures citados aqui só existem no histórico do git.
+
 Entrega: abrir o Amphere, tocar em **Bateria**, conectar à BMS JK por Bluetooth e ver SOC, tensão
 e células ao vivo. Somente leitura, sem login e sem internet.
 
-Detalha as Fases 1 e 2 e o começo da Fase 3 de [`PLANO_JKBMS.md`](PLANO_JKBMS.md).
-Formato dos quadros: [`analysis/JKBMS_PROTOCOLO.md`](analysis/JKBMS_PROTOCOLO.md).
+Detalha as Fases 1 e 2 e o começo da Fase 3 de [`plano-jkbms.md`](plano-jkbms.md).
+Formato dos quadros: [`protocolo-jkbms.md`](../../esp32/protocolo-jkbms.md).
 
 **Fica para depois:** tela completa, dados da BMS na tela Início, gravação de configurações.
 

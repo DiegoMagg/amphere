@@ -1,4 +1,4 @@
-# Roadmap — interface simples p/ inversor ECO-LV 3.6KW + dongle Solar Plug-RWB1
+# Roadmap
 
 ## Decisões
 - **Alvo:** app Android leve.
@@ -6,18 +6,18 @@
 - **Local (BLE/UDP):** adiado — ver abaixo.
 
 ## Fase 1 — Nuvem (em andamento)
-- [x] Engenharia reversa do app (Flutter/blutter) → protocolo documentado em `analysis/PROTOCOLO.md`.
+- [x] Engenharia reversa do app (Flutter/blutter) → protocolo documentado em [`protocolo-siseli.md`](client/protocolo-siseli.md).
 - [x] Algoritmo de assinatura `IOT-Open-Sign` confirmado: **md5(hmac_sha256)** (`client/siseli_probe.py`).
 - [x] **API validada com conta real**: login + station/list + device/list + state/latest (GET).
 - [x] Cliente de nuvem (Dart) em `mobile/lib/api.dart` com re-login automático.
 - [x] App Android leve (`mobile/`): login + painel com geração agora/hoje/total, solar, bateria, rede, carga.
-- [ ] Gerar o APK (`flutter build apk`) e testar no aparelho.
+- [x] Gerar o APK e testar no aparelho (POCO).
 - [x] Painel web (Python, `client/webtest.py`): gráfico geração × consumo por dia.
 - [x] Configuração do inversor no painel web (branch `inverter-config`): lista de parâmetros do servidor,
       validação de opções/faixas, confirmação, leitura de volta e log de auditoria.
 - [ ] Validar a configuração com o inversor real (formato do `value` aceito e das faixas em `hint`).
 - [ ] Alarmes (`/alarm/query/list`).
-- [ ] Levar histórico e configuração para o app Flutter.
+- [x] Levar histórico e configuração para o app Flutter.
 
 ## Fase 2 — Acesso local (SOON / em breve)
 > Independe da nuvem e da internet, mas dá bem mais trabalho. Fica para depois do v1.
@@ -31,12 +31,20 @@ Pendências para habilitar o modo local:
       (o mapa vive no servidor, não no app).
 - [ ] Alternativa: falar Modbus RTU direto com o inversor ECO-LV, contornando o dongle.
 
-## Fase 3 — BMS JK das baterias (BLE)
-Plano detalhado em `PLANO_JKBMS.md`.
-- [x] Fase 0: modelo/firmware e tráfego BLE capturados (`analysis/JKBMS_PROTOCOLO.md`); falta captura
-      com a bateria carregando/descarregando.
-- [ ] Fases 1–3: protocolo em Dart, conexão BLE e tela da bateria (somente leitura).
-- [ ] Fases 4–5: juntar com os dados do inversor; configurações da BMS (opcional).
+## Fase 3 — Baterias (BMS JK) pela internet
+O Amphere lê a BMS por Bluetooth e envia para a API própria; o app consulta a API. A primeira versão, com
+Bluetooth direto no celular, foi substituída ([plano](mobile/historico/plano-jkbms.md)).
+- [x] Protocolo da BMS confirmado com captura real ([`protocolo-jkbms.md`](esp32/protocolo-jkbms.md)).
+- [x] Amphere lendo a BPack AUX, só leitura, e enviando para a API a cada 5 s.
+- [x] API com tokens por dispositivo e cadastro de inversores.
+- [x] App: aba Baterias, baterias por inversor e média na tela Início.
+- [ ] Publicar a API na VPS com HTTPS ([passos](web/README.md#na-vps)).
+- [ ] Apontar o Amphere e o app para o endereço definitivo e gerar os tokens.
+- [ ] Ler também a BPack 1 e a BPack 2.
+
+## Fase 4 — Novos sensores no Amphere
+- [ ] Escuta passiva da serial do inversor (RS232, exige MAX3232).
+- [ ] Ventiladores Arno por RF 433,92 MHz (exige CC1101).
 
 ## Hardware
 - Dongle: **Solar Plug-RWB1-04**, ID `603115386` (provável `dtuId`), QR de pareamento `940347505089`.

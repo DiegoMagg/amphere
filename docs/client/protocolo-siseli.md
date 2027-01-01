@@ -109,3 +109,12 @@ Testado com conta real (somente leitura):
 
 ## Recomendação
 Começar pela API da nuvem (IOT-Token). Local fica como etapa 2.
+
+## Material original
+
+Os APKs do Sun House 1.1.5 (`extracted/`) e as listas de strings (`analysis/*_strings.txt`) não são mais
+versionados. Para trazê-los de volta do histórico:
+
+```sh
+git restore --source=63d4db0 -- extracted 'analysis/*_strings.txt'
+```

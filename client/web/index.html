@@ -10,9 +10,9 @@
   color-scheme:dark;
   --bg:#0b0c0b; --side:#101210; --card:#161816; --card2:#1f221f; --line:rgba(255,255,255,.07);
   --ink:#f1f3f1; --ink2:#9aa29a; --ink3:#6f776f;
-  --green:#1fc98f;            /* geracao / solar (validado contra o dourado p/ daltonismo) */
-  --gold:#ECBB42;             /* consumo / destaques */
-  --neutral:#cfd5cf;          /* fluxos de rede e bateria */
+  --green:#1fc98f;
+  --gold:#ECBB42;
+  --neutral:#cfd5cf;
   --crit:#ef5350; --bar:#4b524b; --grid:#262a26; --axis:#3b413b;
 }
 *{box-sizing:border-box}
@@ -24,7 +24,6 @@ button{font:inherit;color:inherit}
 .c-green{color:var(--green)} .c-gold{color:var(--gold)} .c-neutral{color:var(--neutral)}
 .muted{color:var(--ink2)}
 
-/* ---------- estrutura: barra lateral + conteudo ---------- */
 .layout{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:0;height:100vh;background:var(--side);border-right:1px solid var(--line);
   display:flex;flex-direction:column;padding:22px 14px}
@@ -68,7 +67,6 @@ h2{font-size:15px;margin:0 0 14px;font-weight:700}
 input[type=date]{font:inherit;color:var(--ink);background:var(--card2);border:1px solid var(--line);
   border-radius:12px;height:38px;padding:0 10px}
 
-/* ---------- inicio ---------- */
 .g-home{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr));
   grid-template-areas:"hero hero gen load" "flow flow side3 side3" "energy energy energy energy" "det det det det"}
 .a-hero{grid-area:hero}.a-gen{grid-area:gen}.a-load{grid-area:load}.a-flow{grid-area:flow}
@@ -99,7 +97,6 @@ input[type=date]{font:inherit;color:var(--ink);background:var(--card2);border:1p
 .kv{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:8px 0;border-top:1px solid var(--line);break-inside:avoid}
 .kv span{color:var(--ink2)} .kv b{font-weight:600;text-align:right}
 
-/* ---------- estatistica ---------- */
 .g-stats{display:grid;gap:16px;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);align-items:start}
 .head2{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .head2 .big{font-size:32px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
@@ -133,7 +130,6 @@ th{color:var(--ink2);font-weight:500;position:sticky;top:0;background:var(--card
 .list .item .v small{font-size:12px;font-weight:500;color:var(--ink2);margin-left:4px}
 .linkbtn{border:0;background:none;color:var(--green);cursor:pointer;padding:10px 0 0;font-size:13px}
 
-/* ---------- configuracao ---------- */
 .warnc{border-color:rgba(236,187,66,.35);font-size:14px;line-height:1.55;color:var(--ink2);margin-bottom:16px}
 .warnc b{color:var(--gold)}
 .cfgstatus{font-size:13px;color:var(--ink2);margin:0 0 16px}
@@ -175,7 +171,6 @@ th{color:var(--ink2);font-weight:500;position:sticky;top:0;background:var(--card
 .st.bad::before{content:"✕ ";color:var(--crit);font-weight:700}
 .st.info::before{content:"ℹ ";color:var(--ink2)}
 
-/* ---------- dialogo de edicao ---------- */
 dialog.modal{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:22px;
   width:calc(100% - 32px);max-width:480px;padding:24px}
 dialog.modal::backdrop{background:rgba(0,0,0,.6)}
@@ -206,7 +201,6 @@ dialog.modal::backdrop{background:rgba(0,0,0,.6)}
 .modal .rrow .rs.falhou,.modal .rrow .rs.erro{color:var(--crit)}
 .modal .rrow .rd{grid-column:1/-1;font-size:12px;color:var(--ink2)}
 
-/* ---------- telas menores ---------- */
 @media (max-width:1180px){
   .g-home{grid-template-columns:repeat(2,minmax(0,1fr));
     grid-template-areas:"hero hero" "gen load" "flow flow" "side3 side3" "energy energy" "det det"}
@@ -236,7 +230,6 @@ dialog.modal::backdrop{background:rgba(0,0,0,.6)}
 </head>
 <body>
 
-<!-- icones -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M6 17v-5"/><path d="M11 17V7"/><path d="M16 17v-8"/><path d="M21 17V4"/></symbol>
@@ -271,7 +264,6 @@ dialog.modal::backdrop{background:rgba(0,0,0,.6)}
 <main class="main">
 <div class="card errc" id="err" hidden></div>
 
-<!-- ====================== INICIO ====================== -->
 <section id="v-home" class="view" aria-label="Início">
   <div class="top">
     <div><h1 id="hName">Minha casa</h1><div class="sub" id="hStatus">Conectando…</div></div>
@@ -353,7 +345,6 @@ dialog.modal::backdrop{background:rgba(0,0,0,.6)}
   </div>
 </section>
 
-<!-- ====================== ESTATISTICA ====================== -->
 <section id="v-stats" class="view" aria-label="Estatística" hidden>
   <div class="top"><div><h1>Estatística</h1><div class="sub">Geração e consumo por dia e na última semana</div></div></div>
   <div class="g-stats">
@@ -410,7 +401,6 @@ dialog.modal::backdrop{background:rgba(0,0,0,.6)}
   </div>
 </section>
 
-<!-- ====================== CONFIGURACAO ====================== -->
 <section id="v-config" class="view" aria-label="Configuração" hidden>
   <div class="top">
     <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -475,7 +465,6 @@ function showErr(msg){const e=$('err');if(msg){e.hidden=false;e.textContent='⚠
 function placeTip(tip,box,px){const bw=box.clientWidth;let left=px+14;
   if(left+tip.offsetWidth>bw)left=px-14-tip.offsetWidth;tip.style.left=Math.max(0,left)+'px';tip.style.top='4px';}
 
-/* ====================== navegacao ====================== */
 const VIEWS={home:['v-home','nHome'],stats:['v-stats','nStats'],config:['v-config','nConfig']};
 function go(name){
   for(const [k,[v,b]] of Object.entries(VIEWS)){
@@ -490,7 +479,6 @@ $('nHome').onclick=()=>{history.replaceState(null,'','#');go('home');};
 $('nStats').onclick=()=>{history.replaceState(null,'','#stats');go('stats');};
 $('nConfig').onclick=()=>{history.replaceState(null,'','#config');go('config');};
 
-/* ====================== inicio ====================== */
 const FL={lnSolar:['M160 52V89','M160 89V52'],lnHome:['M186 117H256','M256 117H186'],
   lnBat:['M160 143V180','M160 180V143'],lnGrid:['M64 117H134','M134 117H64']};
 function setLine(id,on,forward,color,marker){
@@ -546,7 +534,6 @@ function renderHome(d){
   set('upd','Atualizado às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));
 }
 
-/* ====================== estatistica: dia ====================== */
 let hist=null,curDay=todayStr(),dHover=-1;
 async function loadDay(){
   $('dDate').value=curDay;$('dDate').max=todayStr();$('dNext').disabled=curDay>=todayStr();
@@ -632,7 +619,6 @@ function buildDayTable(h){
     for(const v of [hhmm(ts),nf(rows[ts].g),nf(rows[ts].l)])r.append(mk('td',null,v));t.append(r);}
 }
 
-/* ====================== estatistica: semana ====================== */
 let week=null,wSel=-1;
 async function loadWeek(){
   $('wBox').style.opacity=.45;$('wReload').disabled=true;
@@ -691,8 +677,7 @@ function buildWeekTable(w){
   for(const d of w.days){const r=mk('tr');for(const v of [dmy(d.date),nf(d.genKwh),nf(d.loadKwh)])r.append(mk('td',null,v));t.append(r);}
 }
 
-/* ====================== configuracao ====================== */
-let cfg=null,cfgGen=0,cfgReady=false;   /* cfgReady: parametros do inversor carregados */
+let cfg=null,cfgGen=0,cfgReady=false;
 async function post(url,body){
   const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Amphere-Token':SESSION},body:JSON.stringify(body)});
   return r.json();
@@ -704,13 +689,11 @@ function optFind(a,v){if(v==null)return null;const s=String(v);
 function optText(a,v){const o=optFind(a,v);return o?o.text:null;}
 function curText(a){
   if(a.kind==='enum'){for(const v of [a.current,a.currentDisplay]){const t=optText(a,v);
-    if(t)return a.unit&&/^-?\d+([.,]\d+)?$/.test(t)?t+' '+a.unit:t;}}  /* opcoes numericas ganham a unidade */
+    if(t)return a.unit&&/^-?\d+([.,]\d+)?$/.test(t)?t+' '+a.unit:t;}}
   return withUnit(a.currentDisplay??a.current,a.unit);
 }
 function setSt(st,kind,text){st.hidden=false;st.className='st '+kind;st.textContent=text;}
 
-/* carregador: so mostra os grupos depois de ler TODOS os parametros do inversor */
-/* 0-5%: buscando a lista de parametros; 5-100%: leituras no inversor */
 function setProgress(pct){
   pct=Math.max(0,Math.min(100,Math.round(pct)));
   $('cfgLoaderBar').style.width=pct+'%';set('cfgLoaderPct',pct+'%');
@@ -733,9 +716,9 @@ async function loadConfig(){
   if(cfg.error){$('cfgLoader').hidden=true;set('cfgStatus','⚠ '+cfg.error);$('cfgReload').disabled=false;return;}
   setProgress(5);
   const res=await readAll(gen);
-  if(gen!==cfgGen)return;          /* recarregado no meio: a rodada nova assume */
+  if(gen!==cfgGen)return;
   setProgress(100);set('cfgLoaderS',`Lendo ${res.total} parâmetros do inversor`);
-  await sleep(350);                /* deixa o 100% visivel antes de mostrar as tabelas */
+  await sleep(350);
   if(gen!==cfgGen)return;
   $('cfgLoader').hidden=true;
   renderConfig();$('cfgGroups').hidden=false;
@@ -756,7 +739,6 @@ async function readAll(gen){
   await Promise.all([worker(),worker(),worker()]);
   return {live,total:all.length};
 }
-/* le um parametro do inversor (sem tocar na tela) */
 async function fetchValue(a){
   let r;try{r=await post('/config/read',{key:a.key});}catch(e){r={ok:false,message:String(e)};}
   const v=r.ok?r.value:null;
@@ -768,7 +750,6 @@ function srcText(a){
   if(a.live==='live')return'ao vivo · '+a.readAt.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
   return'valor da nuvem · leitura falhou';
 }
-/* ordem fixa das secoes; grupos fora da lista vao para o fim, na ordem do servidor */
 const GROUP_ORDER=['Inversor','Saída e cargas','Rede elétrica','Bateria e equalização','Sistema'];
 function orderedGroups(){
   const rank=g=>{const i=GROUP_ORDER.indexOf(g.name);return i<0?GROUP_ORDER.length:i;};
@@ -776,7 +757,7 @@ function orderedGroups(){
 }
 function renderConfig(){
   const box=$('cfgGroups');box.replaceChildren();
-  const ub=$('cfgUnbounded');if(ub)ub.hidden=!cfg.allowUnbounded;  /* aviso opcional no HTML */
+  const ub=$('cfgUnbounded');if(ub)ub.hidden=!cfg.allowUnbounded;
   for(const g of orderedGroups()){
     const card=mk('div','card');card.append(mk('h2',null,g.name));
     for(const a of g.attributes)card.append(cfgRow(a));
@@ -799,7 +780,6 @@ function cfgRow(a){
   b.onclick=()=>openSheet(a);
   return wrap;
 }
-/* depois de gravar: rele do inversor e confere */
 async function verifyWrite(a,expected){
   const u=a.ui;
   if(!await fetchValue(a)){setSt(u.st,'bad','Não foi possível conferir no inversor'+(a.readMsg?': '+a.readMsg:'')+'.');return;}
@@ -811,7 +791,6 @@ async function verifyWrite(a,expected){
   else setSt(u.st,'bad','O inversor ainda mostra '+curText(a)+'. Pode levar alguns segundos — use "Recarregar".');
 }
 
-/* dialogo de edicao */
 const sheet=$('sheet');
 sheet.addEventListener('click',e=>{if(e.target!==sheet)return;const r=sheet.getBoundingClientRect();
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)sheet.close();});
@@ -875,16 +854,12 @@ function confirmSheet(a,val,shown){
   body.append(actions(btn('Voltar',null,()=>openSheet(a)),go_));
 }
 
-/* ====================== backup da configuracao ====================== */
-/* os dois botoes so ficam ativos depois que os parametros do inversor carregaram */
 function setBackupEnabled(on){
   $('cfgExport').disabled=!on;
   const imp=$('cfgImport'),lbl=$('cfgImportLbl');
   imp.disabled=!on;lbl.setAttribute('aria-disabled',String(!on));
   lbl.style.opacity=on?'':'.45';lbl.style.pointerEvents=on?'':'none';
 }
-/* monta o backup com os valores ja lidos do inversor (cfg), sem nova leitura.
-   So entra o que foi lido ao vivo; o resto vai para "failed" */
 function buildBackup(){
   const params=[],failed=[];
   for(const a of (cfg.groups||[]).flatMap(g=>g.attributes)){
@@ -896,7 +871,6 @@ function buildBackup(){
   return {format:'amphere-config-backup',version:1,exportedAt:new Date().toISOString(),
     count:params.length,params,failed};
 }
-/* exporta: baixa o JSON com os valores da tela */
 $('cfgExport').onclick=async()=>{
   setBackupEnabled(false);
   try{
@@ -912,7 +886,6 @@ $('cfgExport').onclick=async()=>{
   finally{setBackupEnabled(cfgReady);}
 };
 
-/* restaura: le o arquivo, mostra a previa (nada e gravado ainda) e so grava apos confirmar */
 const RESTORE_TXT={alterar:'será alterado',igual:'já está igual',pular:'não será gravado',
   erro:'inválido',gravado:'gravado',falhou:'falhou'};
 let restored=false;
@@ -961,11 +934,9 @@ function showRestorePlan(backup,plan){
   sheet.showModal();
 }
 
-/* ====================== inicio do app ====================== */
 let rt;window.addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(hist)drawDay(hist);if(week)drawWeek(week);},150);});
 tick();setInterval(tick,15000);
 setInterval(()=>{if(!$('v-stats').hidden&&curDay===todayStr())loadDay();},5*60000);
-/* link direto: #stats ou #config abre a tela correspondente (recarregar mantem a tela) */
 {const h=location.hash.slice(1);if(h==='stats'||h==='config')go(h);}
 </script>
 </body>

@@ -1,10 +1,14 @@
 # Plano — integrar a BMS JK (JiKong) ao Amphere
 
+> **Histórico.** A leitura por Bluetooth direto do celular saiu do app em 2026-12-30 (commit `e73c661`).
+> Hoje quem lê a BMS é o [ESP32](../../esp32/README.md). Os arquivos `jk_*.dart`, `bms_transport.dart` e
+> as fixtures citados aqui só existem no histórico do git.
+
 Objetivo: mostrar no app os dados da BMS das baterias (hoje só disponíveis no app
 **JK BMS**), lidos direto do Bluetooth do celular, sem nuvem.
 
-Protocolo confirmado com captura real: [`analysis/JKBMS_PROTOCOLO.md`](analysis/JKBMS_PROTOCOLO.md).
-Passos da conexão (Fases 1, 2 e início da 3): [`PLANO_BMS_CONEXAO.md`](PLANO_BMS_CONEXAO.md).
+Protocolo confirmado com captura real: [`protocolo-jkbms.md`](../../esp32/protocolo-jkbms.md).
+Passos da conexão (Fases 1, 2 e início da 3): [`plano-bms-conexao.md`](plano-bms-conexao.md).
 
 ## Contexto
 
@@ -31,7 +35,7 @@ Passos da conexão (Fases 1, 2 e início da 3): [`PLANO_BMS_CONEXAO.md`](PLANO_B
 ### Fase 0 — Reconhecimento
 - [x] Modelo, hardware, software e nº de células.
 - [x] Captura do tráfego do app oficial pelo log HCI.
-- [x] Mapa de campos em `analysis/JKBMS_PROTOCOLO.md`.
+- [x] Mapa de campos em [`protocolo-jkbms.md`](../../esp32/protocolo-jkbms.md).
 - [x] Quadros reais em `mobile/test/fixtures/jkbms/`, sem senhas nem número de série.
 - [ ] Captura com a bateria **carregando** e **descarregando** (hoje só temos corrente 0).
 - [ ] Conferir os números com a tela do app JK.
