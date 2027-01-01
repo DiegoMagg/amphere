@@ -1,14 +1,11 @@
-// Cadastro manual dos inversores (token admin): tensao do banco, potencias,
-// aparelho Siseli (se tiver comunicacao) e as baterias ligadas a cada um.
-// Uma bateria fica em um inversor so: escolher em outro tira do anterior.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme.dart';
 import 'remote_bms.dart';
 
-/// Aparelhos da conta Siseli: (id, nome). Vazio/erro: sem conta conectada.
 typedef SiseliDevices = Future<List<(String, String)>> Function();
+typedef InverterParameters = Widget Function(String deviceId);
 
 String _w(int? w) {
   if (w == null) return '--';
@@ -21,128 +18,176 @@ String _w(int? w) {
   return '$b W';
 }
 
-/// Resumo de uma linha: "48 V · 5.000 W nominal · 10.000 W pico".
 String inverterSummary(RemoteInverter i) => [
       i.batteryVoltage == null ? 'tensão --' : '${i.batteryVoltage} V',
       '${_w(i.ratedW)} nominal',
       '${_w(i.peakW)} pico',
     ].join(' · ');
 
-class InvertersScreen extends StatefulWidget {
-  final RemoteBmsClient client;
-  final SiseliDevices? siseliDevices;
-  const InvertersScreen({super.key, required this.client, this.siseliDevices});
-
-  @override
-  State<InvertersScreen> createState() => _InvertersScreenState();
+Future<void> _openForm(
+    BuildContext context, RemoteBmsClient client, SiseliDevices? devices,
+    {RemoteInverter? existing, InverterParameters? parameters}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final problem = client.manageProblem;
+  if (problem != null) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(problem)));
+    return;
+  }
+  final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => InverterFormScreen(
+          client: client,
+          existing: existing,
+          siseliDevices: devices,
+          parameters: parameters)));
+  if (saved == true && existing == null) {
+    messenger
+        .showSnackBar(const SnackBar(content: Text('Inversor cadastrado.')));
+  }
 }
 
-class _InvertersScreenState extends State<InvertersScreen> {
-  late Future<List<RemoteInverter>> _list = widget.client.loadInverters();
+class InvertersView extends StatefulWidget {
+  final RemoteBmsClient client;
+  final SiseliDevices? siseliDevices;
+  final InverterParameters? parameters;
+  const InvertersView(
+      {super.key, required this.client, this.siseliDevices, this.parameters});
 
-  void _reload() => setState(() => _list = widget.client.loadInverters());
+  @override
+  State<InvertersView> createState() => _InvertersViewState();
+}
 
-  Future<void> _open([RemoteInverter? inv]) async {
-    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
-        builder: (_) => InverterFormScreen(
-            client: widget.client,
-            existing: inv,
-            siseliDevices: widget.siseliDevices)));
-    if (changed == true) _reload();
+class _InvertersViewState extends State<InvertersView> {
+  late Future<List<RemoteInverter>> _list;
+  late int _revision;
+
+  @override
+  void initState() {
+    super.initState();
+    _revision = widget.client.invertersRevision;
+    _list = widget.client.loadInverters();
+    widget.client.addListener(_onClient);
   }
+
+  @override
+  void dispose() {
+    widget.client.removeListener(_onClient);
+    super.dispose();
+  }
+
+  void _onClient() {
+    if (_revision == widget.client.invertersRevision) {
+      setState(() {});
+    } else {
+      _reload();
+    }
+  }
+
+  void _reload() => setState(() {
+        _revision = widget.client.invertersRevision;
+        _list = widget.client.loadInverters();
+      });
 
   String _batteryNames(RemoteInverter inv) {
     final names = [
       for (final b in widget.client.batteries)
-        if (inv.batteryMacs.contains(b.mac)) b.name
+        if (b.inverter?.id == inv.id) b.name
     ];
     return names.isEmpty ? 'Nenhuma bateria' : names.join(', ');
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        backgroundColor: kPage,
-        appBar: AppBar(
-            backgroundColor: kPage,
-            scrolledUnderElevation: 0,
-            title: const Text('Inversores')),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => _open(),
-          icon: const Icon(Icons.add),
-          label: const Text('Adicionar'),
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _content(),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () =>
+                _openForm(context, widget.client, widget.siseliDevices),
+            style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(52),
+                shape: const StadiumBorder()),
+            icon: const Icon(Icons.add, size: 20),
+            label: const Text('Adicionar inversor'),
+          ),
+        ],
+      );
+
+  Widget _content() => FutureBuilder<List<RemoteInverter>>(
+        future: _list,
+        builder: (context, snap) {
+          final list = snap.data;
+          if (list != null) return _cards(list);
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 40),
+            child: Center(
+              child: snap.connectionState == ConnectionState.done
+                  ? _failure(snap.error)
+                  : const CircularProgressIndicator(),
+            ),
+          );
+        },
+      );
+
+  Widget _failure(Object? error) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$error', textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          TextButton(onPressed: _reload, child: const Text('Tentar de novo')),
+        ],
+      );
+
+  Widget _cards(List<RemoteInverter> list) {
+    if (list.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 40),
+        child: Center(
+          child: Text('Nenhum inversor cadastrado.',
+              style: TextStyle(color: kMuted, fontSize: 16)),
         ),
-        body: FutureBuilder<List<RemoteInverter>>(
-          future: _list,
-          builder: (context, snap) {
-            if (snap.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snap.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text('${snap.error}', textAlign: TextAlign.center),
-                    const SizedBox(height: 12),
-                    TextButton(
-                        onPressed: _reload,
-                        child: const Text('Tentar de novo')),
-                  ]),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final inv in list) ...[
+          _card(inv),
+          const SizedBox(height: 12),
+        ],
+      ],
+    );
+  }
+
+  Widget _card(RemoteInverter inv) => DarkCard(
+        padding: const EdgeInsets.all(16),
+        onTap: () => _openForm(context, widget.client, widget.siseliDevices,
+            existing: inv, parameters: widget.parameters),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text(inv.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w600)),
+              ),
+              if (inv.siseliDeviceId != null)
+                const Tooltip(
+                  message: 'Com comunicação (Siseli)',
+                  child:
+                      Icon(Icons.cloud_done_outlined, size: 20, color: kMuted),
                 ),
-              );
-            }
-            final list = snap.data!;
-            if (list.isEmpty) {
-              return const Center(
-                child: Text('Nenhum inversor cadastrado.',
-                    style: TextStyle(color: kMuted, fontSize: 16)),
-              );
-            }
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
-              children: [
-                for (final inv in list) ...[
-                  Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: () => _open(inv),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(children: [
-                              Expanded(
-                                child: Text(inv.name,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w600)),
-                              ),
-                              if (inv.siseliDeviceId != null)
-                                const Tooltip(
-                                  message: 'Com comunicação (Siseli)',
-                                  child: Icon(Icons.cloud_done_outlined,
-                                      size: 20, color: kMuted),
-                                ),
-                            ]),
-                            const SizedBox(height: 4),
-                            Text(inverterSummary(inv),
-                                style: const TextStyle(color: kMuted)),
-                            const SizedBox(height: 4),
-                            Text(_batteryNames(inv)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-              ],
-            );
-          },
+            ]),
+            const SizedBox(height: 4),
+            Text(inverterSummary(inv), style: const TextStyle(color: kMuted)),
+            const SizedBox(height: 4),
+            Text(_batteryNames(inv)),
+          ],
         ),
       );
 }
@@ -151,8 +196,13 @@ class InverterFormScreen extends StatefulWidget {
   final RemoteBmsClient client;
   final RemoteInverter? existing;
   final SiseliDevices? siseliDevices;
+  final InverterParameters? parameters;
   const InverterFormScreen(
-      {super.key, required this.client, this.existing, this.siseliDevices});
+      {super.key,
+      required this.client,
+      this.existing,
+      this.siseliDevices,
+      this.parameters});
 
   @override
   State<InverterFormScreen> createState() => _InverterFormScreenState();
@@ -199,7 +249,6 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
   int? get _ratedW => int.tryParse(_rated.text);
   int? get _peakW => int.tryParse(_peak.text);
 
-  /// Problema no formulario, ou null se der para salvar.
   String? get _problem {
     if (_name.text.trim().isEmpty) return 'Dê um nome ao inversor.';
     if (_voltage == null) return 'Escolha a tensão do banco de baterias.';
@@ -275,7 +324,6 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
     }
   }
 
-  /// Aviso se a tensao lida da bateria nao combina com a do banco escolhida.
   String? _voltageWarning(RemoteBattery b) {
     final v = b.latest?.voltage, nominal = _voltage;
     if (v == null || nominal == null) return null;
@@ -306,7 +354,8 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
           ? Text(b.mac, style: const TextStyle(color: kMuted, fontSize: 12))
           : Text(notes.join('\n'),
               style: TextStyle(
-                  color: notes.any((n) => n.startsWith('Lê')) ? kRed : kMuted,
+                  color:
+                      notes.any((n) => n.startsWith('Lê')) ? kRedText : kMuted,
                   fontSize: 13)),
     );
   }
@@ -322,7 +371,6 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
     final options = <(String?, String)>[
       (null, 'Sem comunicação'),
       for (final d in devices) (d.$1, d.$2.isEmpty ? d.$1 : d.$2),
-      // aparelho ja ligado que nao veio na lista (ex.: sem login na Siseli)
       if (_siseli != null && !devices.any((d) => d.$1 == _siseli))
         (_siseli, 'Aparelho $_siseli'),
     ];
@@ -336,6 +384,28 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
               value: o.$1, child: Text(o.$2, overflow: TextOverflow.ellipsis)),
       ],
       onChanged: _saving ? null : (v) => setState(() => _siseli = v),
+    );
+  }
+
+  Widget _parameters() {
+    final id = _siseli, build = widget.parameters;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 32),
+        const Text('Configurações do inversor',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Text(
+            build == null
+                ? 'Conecte a conta Siseli, em Configurações, para ver e mudar os parâmetros.'
+                : id == null
+                    ? 'Escolha a comunicação (Siseli) acima para ver e mudar os parâmetros.'
+                    : 'Cada mudança é gravada direto no inversor, sem passar pelo Salvar.',
+            style: const TextStyle(color: kMuted, fontSize: 13)),
+        if (build != null && id != null)
+          KeyedSubtree(key: ValueKey(id), child: build(id)),
+      ],
     );
   }
 
@@ -357,9 +427,10 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
                 icon: const Icon(Icons.delete_outline)),
         ],
       ),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-        children: [
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextField(
             controller: _name,
             enabled: !_saving,
@@ -420,14 +491,14 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
             const Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text(
-                  'Nenhuma bateria na API ainda. Elas aparecem depois da primeira leitura do ESP32.',
+                  'Nenhuma bateria na API ainda. Elas aparecem depois da primeira leitura do Amphere.',
                   style: TextStyle(color: kMuted)),
             ),
           for (final b in batteries) _batteryTile(b),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: Text(_error!, style: const TextStyle(color: kRed)),
+              child: Text(_error!, style: const TextStyle(color: kRedText)),
             ),
           const SizedBox(height: 20),
           FilledButton(
@@ -439,7 +510,8 @@ class _InverterFormScreenState extends State<InverterFormScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2))
                 : const Text('Salvar'),
           ),
-        ],
+          if (_e != null) _parameters(),
+        ]),
       ),
     );
   }

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('cabecalho fixo renderiza com e sem linha extra, carregando',
+  testWidgets('cabecalho fixo renderiza com e sem estado',
       (tester) async {
     for (var i = 0; i < 2; i++) {
       await tester.pumpWidget(MaterialApp(
@@ -11,14 +11,12 @@ void main() {
           body: CustomScrollView(slivers: [
             SliverPersistentHeader(
               pinned: true,
-              delegate: const StickyBarDelegate(title: 'Estatísticas'),
+              delegate: const StickyBarDelegate(title: 'Bateria'),
             ),
             SliverPersistentHeader(
               pinned: true,
-              delegate: StickyBarDelegate(
-                title: 'Estatísticas',
-                bottom: SizedBox(height: 40, child: Text('qui · 17/12')),
-              ),
+              delegate: const StickyBarDelegate(
+                  title: 'Bateria', status: 'Atualizado agora'),
             ),
             const SliverToBoxAdapter(child: Text('corpo')),
           ]),

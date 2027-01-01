@@ -47,7 +47,6 @@ void main() {
   });
 
   test('dia em Sao Paulo: meia-noite local cai no dia certo', () {
-    // 02:59:59 UTC = 23:59:59 de 17/12 em Sao Paulo
     final antes = DateTime.utc(2026, 12, 18, 2, 59, 59).millisecondsSinceEpoch;
     final depois = DateTime.utc(2026, 12, 18, 3, 0, 0).millisecondsSinceEpoch;
     expect(dayOf(antes), '2026-12-17');

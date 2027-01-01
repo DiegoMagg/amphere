@@ -9,8 +9,8 @@ class AmphereWordmark extends StatelessWidget {
   const AmphereWordmark({
     super.key,
     this.fontSize = 48,
-    this.primaryColor = const Color(0xFF000000),
-    this.accentColor = const Color(0xFFECBB42),
+    this.primaryColor = const Color(0xFFFFFFFF),
+    this.accentColor = const Color(0xFFA58BFF),
   });
 
   @override

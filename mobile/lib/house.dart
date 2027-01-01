@@ -1,16 +1,13 @@
-// Casa (render 3D em assets/house.png) com os valores ao vivo sobrepostos.
-// Posicoes dos rotulos e linhas sao fracoes da imagem (0..1), entao acompanham
-// o redimensionamento. A imagem e 1152 x 864.
 import 'package:flutter/material.dart';
 import 'theme.dart';
 
 const _imageAspect = 1152 / 864;
 
 class HouseView extends StatelessWidget {
-  final String solar; // geracao (kW)
-  final String home; // carga (kW)
-  final String battery; // bateria (%)
-  final String grid; // rede
+  final String solar;
+  final String home;
+  final String battery;
+  final String grid;
   const HouseView({
     super.key,
     required this.solar,
@@ -27,7 +24,6 @@ class HouseView extends StatelessWidget {
         builder: (context, c) {
           final w = c.maxWidth;
           final h = c.maxHeight;
-          // rotulo ancorado num ponto (fx, fy) da imagem
           Widget at(double fx, double fy, Widget child,
               {Offset shift = Offset.zero}) {
             return Positioned(
@@ -41,13 +37,12 @@ class HouseView extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               Image.asset('assets/house.png', fit: BoxFit.cover),
-              // linha de chamada do painel solar (pilula -> telhado)
               CustomPaint(
                 painter: _LeaderPainter(const [
                   [0.40, 0.155, 0.40, 0.235],
                 ]),
               ),
-              at(0.40, 0.085, YellowPill(text: 'Painéis solares · $solar'),
+              at(0.40, 0.085, WhitePill(text: 'Painéis solares · $solar'),
                   shift: const Offset(-0.5, -0.5)),
               at(0.70, 0.36, _Callout(title: 'Casa', value: home)),
               at(0.03, 0.68, _Callout(title: 'Bateria', value: battery)),
@@ -61,7 +56,7 @@ class HouseView extends StatelessWidget {
 }
 
 class _LeaderPainter extends CustomPainter {
-  final List<List<double>> lines; // [x1, y1, x2, y2] em fracoes
+  final List<List<double>> lines;
   const _LeaderPainter(this.lines);
 
   @override
@@ -92,7 +87,7 @@ class _Callout extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.85),
+        color: kCard.withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(

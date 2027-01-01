@@ -1,5 +1,3 @@
-// Configuracao do inversor (portado de client/webtest.py: load_config, _norm_attr,
-// validate_write, read_config, write_config). Traducao: assets/config_pt.json.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -26,7 +24,6 @@ class ConfigError implements Exception {
   String toString() => message;
 }
 
-/// Traducao pt-BR (o servidor so traz en/zh).
 class CfgPt {
   final Map<String, dynamic> d;
   CfgPt(this.d);
@@ -65,7 +62,7 @@ class CfgAttr {
   final String unit;
   final bool readable;
   final bool warn;
-  final String kind; // enum | number | other
+  final String kind;
   final List<CfgOption> options;
   final (double, double)? range;
   final bool writable;
@@ -182,7 +179,6 @@ CfgAttr _normAttr(Map a, Map fields, CfgPt pt) {
   return attr;
 }
 
-/// Valida o valor digitado. Devolve o valor a enviar ou lanca ConfigError.
 Object validateWrite(CfgAttr a, Object raw) {
   if (!a.writable)
     throw ConfigError('edição bloqueada: ${a.why ?? 'sem permissão'}');
@@ -208,23 +204,20 @@ Object validateWrite(CfgAttr a, Object raw) {
 String _g(double v) =>
     v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
-/// Carrega grupos e parametros; le ao vivo os legiveis (3 por vez, como o painel web).
-class ConfigScreen extends StatefulWidget {
+class ConfigView extends StatefulWidget {
   final SiseliApi api;
   final String deviceId;
-  final Future<void> Function() onLogout;
-  const ConfigScreen({
+  const ConfigView({
     super.key,
     required this.api,
     required this.deviceId,
-    required this.onLogout,
   });
 
   @override
-  State<ConfigScreen> createState() => _ConfigScreenState();
+  State<ConfigView> createState() => ConfigViewState();
 }
 
-class _ConfigScreenState extends State<ConfigScreen> {
+class ConfigViewState extends State<ConfigView> {
   static CfgPt? _ptCache;
   List<CfgGroup> _groups = [];
   bool _loading = true;
@@ -246,6 +239,8 @@ class _ConfigScreenState extends State<ConfigScreen> {
             as Map<String, dynamic>);
     return _ptCache!;
   }
+
+  Future<void> reload() => _load();
 
   Future<void> _load() async {
     final gen = ++_gen;
@@ -328,7 +323,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
         a.live = false;
       }
     } catch (_) {
-      a.live = false; // mantem o valor da nuvem
+      a.live = false;
     }
   }
 
@@ -336,7 +331,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
     final value = await showModalBottomSheet<Object>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: kCard,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (_) => _EditSheet(attr: a),
@@ -358,8 +353,6 @@ class _ConfigScreenState extends State<ConfigScreen> {
               child: const Text('Cancelar')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-                backgroundColor: kBlack, foregroundColor: Colors.white),
             child: const Text('Gravar'),
           ),
         ],
@@ -370,9 +363,10 @@ class _ConfigScreenState extends State<ConfigScreen> {
     try {
       await widget.api.configWrite(widget.deviceId, a.key, value);
     } catch (e) {
-      _snack('Não gravado: $e');
+      if (mounted) _snack('Não gravado: $e');
       return;
     }
+    if (!mounted) return;
     setState(() {
       a.current = value;
       a.currentDisplay = a.kind == 'enum' ? null : '$value';
@@ -396,69 +390,38 @@ class _ConfigScreenState extends State<ConfigScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        onRefresh: _load,
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverPersistentHeader(
-              pinned: true,
-              delegate: StickyBarDelegate(
-                title: 'Configurações',
-                status: _status,
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  if (_loading && _total > 0) ...[
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(
-                        value: _done / _total, color: kBlack),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!, style: const TextStyle(color: kRed)),
-                  ],
-                  const SizedBox(height: 12),
-                  _inverterCard(),
-                  _appCard(),
-                ]),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sheet({required String heading, required List<Widget> children}) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      decoration:
-          BoxDecoration(color: kSheet, borderRadius: BorderRadius.circular(28)),
-      padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-            child: Text(heading.toUpperCase(),
-                style: const TextStyle(
-                    color: kMuted, fontSize: 12, letterSpacing: 1)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          Expanded(
+            child: Text(_status,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: kMuted, fontSize: 13)),
           ),
-          ...children,
+          IconButton(
+              tooltip: 'Ler de novo',
+              onPressed: _loading ? null : reload,
+              icon: const Icon(Icons.refresh, size: 20)),
+        ]),
+        if (_loading && _total > 0) ...[
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: _done / _total),
         ],
-      ),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!, style: const TextStyle(color: kRedText)),
+        ],
+        const SizedBox(height: 12),
+        _inverterCard(),
+      ],
     );
   }
 
   Widget _inverterCard() {
-    return _sheet(
-      heading: 'Inversor',
+    return SectionSheet(
+      heading: 'Parâmetros',
       children: [
         if (_groups.isEmpty && !_loading)
           const Padding(
@@ -469,6 +432,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
         for (var i = 0; i < _groups.length; i++) ...[
           Accordion(
             title: _groups[i].name,
+            enabled: !_loading,
             trailing: '${_groups[i].attrs.length} parâmetros',
             children: [for (final a in _groups[i].attrs) _row(a)],
           ),
@@ -476,52 +440,6 @@ class _ConfigScreenState extends State<ConfigScreen> {
         ],
       ],
     );
-  }
-
-  Widget _appCard() {
-    return _sheet(
-      heading: 'App',
-      children: [
-        InkWell(
-          onTap: _confirmLogout,
-          child: const Padding(
-            padding: EdgeInsets.symmetric(vertical: 18, horizontal: 8),
-            child: Row(
-              children: [
-                Icon(Icons.logout, size: 20),
-                SizedBox(width: 10),
-                Text('Sair da conta', style: TextStyle(fontSize: 16)),
-                Spacer(),
-                Icon(Icons.chevron_right, color: kMuted),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _confirmLogout() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Sair da conta?'),
-        content:
-            const Text('As credenciais salvas neste aparelho serão removidas.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancelar')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-                backgroundColor: kBlack, foregroundColor: Colors.white),
-            child: const Text('Sair'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await widget.onLogout();
   }
 
   Widget _row(CfgAttr a) {
@@ -549,7 +467,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
                 style: TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 15,
-                    color: a.live ? kBlack : kMuted)),
+                    color: a.live ? Colors.white : kMuted)),
             if (a.writable)
               const Padding(
                 padding: EdgeInsets.only(left: 4),
@@ -562,7 +480,6 @@ class _ConfigScreenState extends State<ConfigScreen> {
   }
 }
 
-/// Folha de edicao: escolhe a opcao ou digita o numero, e valida antes de devolver.
 class _EditSheet extends StatefulWidget {
   final CfgAttr attr;
   const _EditSheet({required this.attr});
@@ -611,7 +528,6 @@ class _EditSheetState extends State<_EditSheet> {
           24,
           20,
           24,
-          // respeita a barra de navegacao do Android e o teclado
           24 +
               MediaQuery.of(context).viewPadding.bottom +
               MediaQuery.of(context).viewInsets.bottom),
@@ -654,7 +570,7 @@ class _EditSheetState extends State<_EditSheet> {
             ),
           if (_err != null) ...[
             const SizedBox(height: 8),
-            Text(_err!, style: const TextStyle(color: kRed)),
+            Text(_err!, style: const TextStyle(color: kRedText)),
           ],
           const SizedBox(height: 20),
           Row(
@@ -663,7 +579,7 @@ class _EditSheetState extends State<_EditSheet> {
                 child: OutlinedButton(
                   onPressed: () => Navigator.pop(context),
                   style: OutlinedButton.styleFrom(
-                      foregroundColor: kBlack,
+                      foregroundColor: Colors.white,
                       minimumSize: const Size.fromHeight(50),
                       shape: const StadiumBorder()),
                   child: const Text('Cancelar'),

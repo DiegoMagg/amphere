@@ -1,39 +1,30 @@
-// Historico de geracao x consumo, portado de client/webtest.py
-// (history_days, _fetch_range, parse_history, integrate_kwh).
-//
-// Cache: dias fechados (ate anteontem) ficam no shared_preferences, uma chave por dia
-// (hist:<deviceId>:<AAAA-MM-DD>), por 90 dias. Ontem e hoje sempre vem da API.
-// Os dias que faltam saem numa unica busca por intervalo (paginada).
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
-import 'theme.dart';
 
-const _keyGen = 'generationPower'; // kW
-const _keyLoad = 'acOutputActivePower'; // kW
+const _keyGen = 'generationPower';
+const _keyLoad = 'acOutputActivePower';
 const _keys = [_keyGen, _keyLoad];
-const _spOffsetMs =
-    3 * 3600 * 1000; // America/Sao_Paulo = UTC-3 (sem horario de verao)
+const _spOffsetMs = 3 * 3600 * 1000;
 const _dayMs = 24 * 3600 * 1000;
-const _pageCount = 1500; // count=5000 e recusado pela API
+const _pageCount = 1500;
 const _maxPages = 20;
-const _gapMs =
-    30 * 60 * 1000; // buracos maiores que isso nao entram na integral
+const _gapMs = 30 * 60 * 1000;
 const _cacheDays = 90;
 const _cachePrefix = 'hist:';
 const _weekNames = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 
 class Pt {
-  final int t; // epoch ms
-  final double v; // kW
+  final int t;
+  final double v;
   const Pt(this.t, this.v);
 }
 
 class DayHistory {
-  final DateTime day; // so a data, no fuso de Sao Paulo
+  final DateTime day;
   final List<Pt> gen;
   final List<Pt> load;
   const DayHistory(this.day, this.gen, this.load);
@@ -41,7 +32,6 @@ class DayHistory {
   double get loadKwh => integrateKwh(load);
 }
 
-/// Integral (trapezio) de kW no tempo -> kWh, ignorando buracos grandes.
 double integrateKwh(List<Pt> pts) {
   var total = 0.0;
   for (var i = 1; i < pts.length; i++) {
@@ -61,23 +51,18 @@ String _dm(DateTime d) =>
 
 String _weekName(DateTime d) => _weekNames[d.weekday - 1];
 
-/// Hoje no fuso de Sao Paulo (so a data).
 DateTime saoPauloToday() {
   final sp = DateTime.now().toUtc().subtract(const Duration(hours: 3));
   return DateTime(sp.year, sp.month, sp.day);
 }
 
-/// Data (AAAA-MM-DD) em Sao Paulo de um instante em epoch ms.
 String dayOf(int ms) => ymd(DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true)
     .subtract(const Duration(hours: 3)));
 
-/// Inicio do dia (00:00 em Sao Paulo) em epoch ms.
 int _dayStartMs(DateTime d) =>
     DateTime.utc(d.year, d.month, d.day).millisecondsSinceEpoch + _spOffsetMs;
 
 DateTime _addDays(DateTime d, int n) => DateTime(d.year, d.month, d.day + n);
-
-// ---- parse (mesmos formatos aceitos pelo painel web) ----
 
 double? _num(dynamic v) {
   if (v is Map) v = v['value'] ?? v['valueDisplay'];
@@ -95,7 +80,6 @@ int? _toMs(dynamic v) {
     final hasTz = RegExp(r'(Z|[+-]\d{2}:?\d{2})$').hasMatch(s);
     final dt = DateTime.tryParse(hasTz ? s : '${s}Z');
     if (dt == null) return null;
-    // sem fuso explicito: horario de Sao Paulo
     return dt.millisecondsSinceEpoch + (hasTz ? 0 : _spOffsetMs);
   }
   return null;
@@ -125,14 +109,12 @@ List<dynamic> _items(dynamic data) {
   return const [];
 }
 
-/// Preenche gen/load (ms -> kW) a partir de uma resposta da API. Aceita os dois formatos.
 void parseHistory(dynamic data, Map<int, double> gen, Map<int, double> load) {
   void add(String k, int? t, double? v) {
     if (t == null || v == null) return;
     (k == _keyGen ? gen : load)[t] = v;
   }
 
-  // formato A: {"generationPower": [...], "acOutputActivePower": [...]}
   if (data is Map) {
     for (final k in _keys) {
       final pts = data[k];
@@ -146,7 +128,6 @@ void parseHistory(dynamic data, Map<int, double> gen, Map<int, double> load) {
       }
     }
   }
-  // formato B: lista de registros
   for (final rec in _items(data)) {
     if (rec is! Map) continue;
     final t = _recordTime(rec);
@@ -164,8 +145,6 @@ void parseHistory(dynamic data, Map<int, double> gen, Map<int, double> load) {
     }
   }
 }
-
-// ---- cache (shared_preferences) ----
 
 String encodeDay(DayHistory h) => jsonEncode({
       'gen': [
@@ -185,14 +164,10 @@ DayHistory? decodeDay(DateTime day, String raw) {
         ];
     return DayHistory(day, pts('gen'), pts('load'));
   } catch (_) {
-    return null; // cache corrompido: busca de novo
+    return null;
   }
 }
 
-// ---- busca ----
-
-/// Uma requisicao de intervalo (paginada). O 'total' da resposta e o numero de PAGINAS.
-/// Devolve {"AAAA-MM-DD": (gen, load)}.
 Future<Map<String, ({List<Pt> gen, List<Pt> load})>> _fetchRange(
     SiseliApi api, String deviceId, DateTime first, DateTime last) async {
   final gen = <int, double>{};
@@ -231,7 +206,6 @@ Future<Map<String, ({List<Pt> gen, List<Pt> load})>> _fetchRange(
   };
 }
 
-/// Historico de cada dia pedido, na ordem recebida. Usa o cache para dias fechados.
 Future<Map<String, DayHistory>> fetchDays(
     SiseliApi api, String deviceId, List<DateTime> days) async {
   final today = saoPauloToday();
@@ -263,14 +237,12 @@ Future<Map<String, DayHistory>> fetchDays(
       final s = series[key];
       final h = DayHistory(d, s?.gen ?? const [], s?.load ?? const []);
       out[key] = h;
-      // dia sem dado nenhum nao vai para o cache (pode ser inversor offline)
       if (d.isBefore(yest) && (h.gen.isNotEmpty || h.load.isNotEmpty)) {
         await prefs.setString('$_cachePrefix$deviceId:$key', encodeDay(h));
       }
     }
   }
 
-  // retencao: apaga dias fechados mais velhos que o limite (de todos os aparelhos)
   final cutoff = ymd(oldest);
   for (final k in prefs.getKeys().toList()) {
     if (!k.startsWith(_cachePrefix)) continue;
@@ -281,20 +253,17 @@ Future<Map<String, DayHistory>> fetchDays(
   return out;
 }
 
-// ---- tela ----
-
-class HistoryScreen extends StatefulWidget {
+class HistoryView extends StatefulWidget {
   final SiseliApi api;
   final String deviceId;
-  const HistoryScreen({super.key, required this.api, required this.deviceId});
+  const HistoryView({super.key, required this.api, required this.deviceId});
 
   @override
-  State<HistoryScreen> createState() => _HistoryScreenState();
+  State<HistoryView> createState() => HistoryViewState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class HistoryViewState extends State<HistoryView> {
   DateTime _day = saoPauloToday();
-  // 7 dias terminando em _day (o ultimo e o dia selecionado)
   List<DayHistory?> _week = List.filled(7, null);
   bool _loading = false;
   String? _error;
@@ -304,6 +273,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
     super.initState();
     _load();
   }
+
+  Future<void> reload() => _load();
 
   Future<void> _load() async {
     final days = _weekDays();
@@ -320,7 +291,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-      // mantem a semana anterior na tela e mostra o erro
       setState(() {
         _loading = false;
         _error = e.toString();
@@ -331,7 +301,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<DateTime> _weekDays() =>
       [for (var i = 6; i >= 0; i--) _addDays(_day, -i)];
 
-  // Zoom/deslize do grafico: _zoom (1 = dia inteiro) e _left (inicio visivel, fracao do dia)
   double _zoom = 1;
   double _left = 0;
   double _baseZoom = 1;
@@ -356,76 +325,51 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final isToday = _day == saoPauloToday();
     final cur = _week.last;
-    final children = <Widget>[
-      if (_loading) const LinearProgressIndicator(),
-      if (_error != null)
-        Card(
-          color: cs.errorContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text(_error!),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _dayPicker(),
+        if (_loading) const LinearProgressIndicator(),
+        if (_error != null)
+          Card(
+            color: cs.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(_error!),
+            ),
+          ),
+        const SizedBox(height: 8),
+        _dayCard(cur, cs),
+        const SizedBox(height: 12),
+        _chartCard(cur, cs),
+        const SizedBox(height: 12),
+        _weekCard(cs),
+      ],
+    );
+  }
+
+  Widget _dayPicker() {
+    final isToday = _day == saoPauloToday();
+    return Row(
+      children: [
+        IconButton(
+            tooltip: 'Dia anterior',
+            onPressed: _loading ? null : () => _select(_addDays(_day, -1)),
+            icon: const Icon(Icons.chevron_left)),
+        Expanded(
+          child: Text(
+            '${isToday ? 'Hoje' : _weekName(_day)} · ${_dm(_day)}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
         ),
-      const SizedBox(height: 8),
-      _dayCard(cur, cs),
-      const SizedBox(height: 12),
-      _chartCard(cur, cs),
-      const SizedBox(height: 12),
-      _weekCard(cs),
-    ];
-    return SafeArea(
-      bottom: false,
-      child: RefreshIndicator(
-        onRefresh: _load,
-        // sem o efeito de "esticar" do Android: com conteudo que cabe na tela,
-        // a pagina fica parada (o puxar-para-atualizar continua funcionando)
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(
-                parent: ClampingScrollPhysics()),
-            slivers: [
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: StickyBarDelegate(
-                  title: 'Estatísticas',
-                  bottom: SizedBox(
-                      height: 40,
-                      child: Row(
-                        children: [
-                          IconButton(
-                              onPressed: _loading
-                                  ? null
-                                  : () => _select(_addDays(_day, -1)),
-                              icon: const Icon(Icons.chevron_left)),
-                          Expanded(
-                            child: Text(
-                              '${isToday ? 'Hoje' : _weekName(_day)} · ${_dm(_day)}',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                  fontSize: 16, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          IconButton(
-                              onPressed: _loading || isToday
-                                  ? null
-                                  : () => _select(_addDays(_day, 1)),
-                              icon: const Icon(Icons.chevron_right)),
-                        ],
-                      )),
-                ),
-              ),
-              SliverPadding(
-                // mesmo recuo lateral do Overview (main.dart) e da barra de navegacao
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-                sliver: SliverList(delegate: SliverChildListDelegate(children)),
-              ),
-            ],
-          ),
-        ),
-      ),
+        IconButton(
+            tooltip: 'Dia seguinte',
+            onPressed:
+                _loading || isToday ? null : () => _select(_addDays(_day, 1)),
+            icon: const Icon(Icons.chevron_right)),
+      ],
     );
   }
 
@@ -518,7 +462,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   : LayoutBuilder(builder: (context, c) {
                       final w = c.maxWidth;
                       return Listener(
-                        // roda do mouse / trackpad: zoom no ponto do cursor
                         onPointerSignal: (e) {
                           if (e is PointerScrollEvent) {
                             setState(() {
@@ -534,7 +477,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           }
                         },
                         child: GestureDetector(
-                          // pinca para zoom e arrastar para deslizar
                           onScaleStart: (d) {
                             _baseZoom = _zoom;
                             _anchor = _left + d.localFocalPoint.dx / w * _span;
@@ -672,7 +614,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 }
 
-/// Curvas de geracao e consumo do dia (kW no tempo).
 class _CurvePainter extends CustomPainter {
   final List<Pt> gen;
   final List<Pt> load;
@@ -696,7 +637,7 @@ class _CurvePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     var maxV = 0.0;
     for (final p in [...gen, ...load]) {
-      if (p.t < start || p.t > end) continue; // so a janela visivel
+      if (p.t < start || p.t > end) continue;
       if (p.v > maxV) maxV = p.v;
     }
     final top = maxV <= 0 ? 1.0 : maxV * 1.1;

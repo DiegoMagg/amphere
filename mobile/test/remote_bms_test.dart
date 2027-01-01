@@ -1,15 +1,18 @@
 import 'dart:convert';
 
 import 'package:amphere/bms/battery_screen.dart';
+import 'package:amphere/bms/esp_link.dart';
+import 'package:amphere/bms/esp_setup_screen.dart';
 import 'package:amphere/bms/inverters_screen.dart';
 import 'package:amphere/bms/remote_bms.dart';
+import 'package:amphere/home.dart';
+import 'package:amphere/home_data.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-/// Resposta real de GET /api/v1/batteries (BPack AUX, 2026-12-30), com a hora trocada.
 String auxJson(DateTime measuredAt) => jsonEncode([
       {
         'mac': 'C8:47:80:20:2A:50',
@@ -40,10 +43,31 @@ String auxJson(DateTime measuredAt) => jsonEncode([
       }
     ]);
 
+class NoBluetooth extends BleEspLink {
+  @override
+  Future<void> prepare() async =>
+      throw const EspLinkException('Ligue o Bluetooth');
+}
+
 class FakeApi implements BatteryApi {
   final calls = <RemoteConfig>[];
   Object? failWith;
   List<RemoteBattery> result = [];
+  var codeUse = const PairingCodeUse('waiting');
+
+  @override
+  Future<PairingCode> createPairingCode(RemoteConfig c) async {
+    log.add('codigo');
+    return const PairingCode(9, 'amd_x');
+  }
+
+  @override
+  Future<PairingCodeUse> pairingCodeUse(RemoteConfig c, int codeId) async =>
+      codeUse;
+
+  @override
+  Future<void> removeDevice(RemoteConfig c, int id) async =>
+      log.add('remover esp $id');
 
   @override
   Future<List<RemoteBattery>> batteries(RemoteConfig config) async {
@@ -61,7 +85,9 @@ class FakeApi implements BatteryApi {
   Future<String> kind(RemoteConfig c) async => tokenKind;
 
   @override
-  Future<List<RemoteInverter>> inverters(RemoteConfig c) async => const [];
+  Future<List<RemoteInverter>> inverters(RemoteConfig c) async => registered;
+
+  List<RemoteInverter> registered = const [];
 
   RemoteInverter _inv(int id, InverterInput i) => RemoteInverter(
       i.name, i.siseliDeviceId, id, i.batteryVoltage, i.ratedW, i.peakW);
@@ -87,6 +113,23 @@ class FakeApi implements BatteryApi {
   Future<void> setBatteryInverter(
           RemoteConfig c, String mac, int? inverterId) async =>
       log.add('$mac -> $inverterId');
+
+  @override
+  Future<List<PairingDevice>> pairingDevices(RemoteConfig c) async => const [];
+
+  @override
+  Future<BatteryScan> startBatteryScan(RemoteConfig c, int id) async =>
+      const BatteryScan('waiting', []);
+
+  @override
+  Future<BatteryScan> batteryScan(RemoteConfig c, int id) async =>
+      const BatteryScan('idle', []);
+
+  @override
+  Future<void> pairBattery(RemoteConfig c, int id, String mac) async {}
+
+  @override
+  Future<void> unpairBattery(RemoteConfig c, int id, String mac) async {}
 }
 
 class MemoryConfig implements RemoteConfigStore {
@@ -145,7 +188,7 @@ void main() {
   group('HttpBatteryApi', () {
     test('manda o token e le a lista', () async {
       late http.Request seen;
-      final api = HttpBatteryApi(MockClient((req) async {
+      final api = HttpBatteryApi(client: MockClient((req) async {
         seen = req;
         return http.Response(auxJson(DateTime.now()), 200);
       }));
@@ -159,7 +202,7 @@ void main() {
     test('cadastro: envia o inversor e traduz os erros', () async {
       final sent = <String>[];
       var code = 201;
-      final api = HttpBatteryApi(MockClient((req) async {
+      final api = HttpBatteryApi(client: MockClient((req) async {
         sent.add('${req.method} ${req.url.path} ${req.body}');
         return switch (code) {
           201 => http.Response(
@@ -197,13 +240,13 @@ void main() {
 
     test('401 e 403 viram RemoteAuthException; 500 vira erro comum', () async {
       for (final code in [401, 403]) {
-        final api =
-            HttpBatteryApi(MockClient((_) async => http.Response('', code)));
+        final api = HttpBatteryApi(
+            client: MockClient((_) async => http.Response('', code)));
         await expectLater(
             api.batteries(_ok), throwsA(isA<RemoteAuthException>()));
       }
-      final api =
-          HttpBatteryApi(MockClient((_) async => http.Response('', 500)));
+      final api = HttpBatteryApi(
+          client: MockClient((_) async => http.Response('', 500)));
       await expectLater(
           api.batteries(_ok), throwsA(isA<http.ClientException>()));
     });
@@ -211,8 +254,7 @@ void main() {
 
   test('endereco: https sempre; http so no modo dev', () {
     expect(RemoteConfig.checkUrl('https://api.exemplo.com'), isNull);
-    expect(RemoteConfig.checkUrl('http://192.168.15.18:8000'),
-        isNotNull); // testes nao sao dev
+    expect(RemoteConfig.checkUrl('http://192.168.15.18:8000'), isNotNull);
     expect(RemoteConfig.checkUrl('api.exemplo.com'), isNotNull);
   });
 
@@ -229,7 +271,7 @@ void main() {
       expect(api.calls, isEmpty);
     });
 
-    test('consulta ao abrir e de novo a cada 15 s', () {
+    test('consulta ao abrir e de novo a cada 5 s', () {
       fakeAsync((async) {
         api.result = parse(auxJson(DateTime.now()));
         c = RemoteBmsClient(api, MemoryConfig(_ok));
@@ -238,9 +280,8 @@ void main() {
         expect(c.state, RemoteState.connected);
         expect(c.batteries.single.latest!.soc, 100);
         expect(api.calls, hasLength(1));
-        async.elapse(const Duration(seconds: 15));
+        async.elapse(const Duration(seconds: 5));
         expect(api.calls, hasLength(2));
-        // fora da tela: para de consultar
         c.setActive(false);
         async.elapse(const Duration(minutes: 1));
         expect(api.calls, hasLength(2));
@@ -254,11 +295,13 @@ void main() {
         c.setActive(true);
         async.flushMicrotasks();
         api.failWith = http.ClientException('sem rede');
-        async.elapse(const Duration(seconds: 15));
+        async.elapse(const Duration(seconds: 5));
+        expect(c.state, RemoteState.connected);
+        async.elapse(const Duration(seconds: 5));
         expect(c.state, RemoteState.lost);
         expect(c.batteries, hasLength(1));
         api.failWith = null;
-        async.elapse(const Duration(seconds: 5));
+        async.elapse(const Duration(seconds: 15));
         expect(c.state, RemoteState.connected);
       });
     });
@@ -322,10 +365,8 @@ void main() {
         bat('BPack 1', 50, 140, 280, now),
         bat('velha', 0, 0, 280, now.subtract(const Duration(minutes: 10))),
       ];
-      // (105 + 140) / (105 + 280) = 63,6 %; a velha fica de fora
       expect(c.bankSoc(c.batteries, now), closeTo(63.6, 0.1));
       expect(c.live(c.batteries, now), hasLength(2));
-      // sem capacidade em alguma: media simples
       c.batteries = [
         bat('A', 100, null, null, now),
         bat('B', 50, 140, 280, now)
@@ -352,7 +393,7 @@ void main() {
           ]);
       final own = c.ofSiseli('486571092704460800');
       expect(own.map((b) => b.name), ['BPack 1', 'BPack 2']);
-      expect(c.bankSoc(own, now), closeTo(60, 0.01)); // (140+196)/560
+      expect(c.bankSoc(own, now), closeTo(60, 0.01));
       expect(c.ofSiseli(null), isEmpty);
       expect(c.ofSiseli('outro'), isEmpty);
     });
@@ -362,7 +403,7 @@ void main() {
       await c.refresh();
       expect(c.isAdmin, isFalse);
       api.tokenKind = 'admin';
-      await c.saveConfig(_ok); // token novo: descobre de novo
+      await c.saveConfig(_ok);
       expect(c.isAdmin, isNull);
       await c.refresh();
       expect(c.isAdmin, isTrue);
@@ -372,11 +413,11 @@ void main() {
       final now = DateTime.now();
       const a = RemoteInverter('A', null, 1), b = RemoteInverter('B', null, 2);
       api.result = [
-        bat('fica', 90, null, null, now, a), // ja estava em A
-        bat('sai', 90, null, null, now, a), // desmarcada
-        bat('vem de B', 90, null, null, now, b), // muda de inversor
-        bat('solta', 90, null, null, now), // sem inversor
-        bat('outra de B', 90, null, null, now, b), // nao mexe
+        bat('fica', 90, null, null, now, a),
+        bat('sai', 90, null, null, now, a),
+        bat('vem de B', 90, null, null, now, b),
+        bat('solta', 90, null, null, now),
+        bat('outra de B', 90, null, null, now, b),
       ];
       c = RemoteBmsClient(api, MemoryConfig(_ok));
       await c.refresh();
@@ -407,8 +448,8 @@ void main() {
         c.setActive(true, who: 'inicio');
         c.setActive(true);
         async.flushMicrotasks();
-        c.setActive(false); // saiu da aba Bateria
-        async.elapse(const Duration(seconds: 15));
+        c.setActive(false);
+        async.elapse(const Duration(seconds: 5));
         expect(api.calls, hasLength(2));
         c.setActive(false, who: 'inicio');
         async.elapse(const Duration(minutes: 1));
@@ -467,7 +508,6 @@ void main() {
     await tester.enterText(
         find.widgetWithText(TextField, 'Potência de pico'), '10000');
 
-    // AUX esta em outro inversor e e de 24 V: avisa as duas coisas
     expect(find.text('Ligada em "Inversor AUX"'), findsOneWidget);
     await tester.tap(find.text('BPack AUX'));
     await tester.tap(find.text('BPack 1'));
@@ -475,7 +515,7 @@ void main() {
     expect(
         find.textContaining('Será movida de "Inversor AUX"'), findsOneWidget);
     expect(find.textContaining('não parece um banco de 48 V'), findsOneWidget);
-    await tester.tap(find.text('BPack AUX')); // desiste da AUX
+    await tester.tap(find.text('BPack AUX'));
     await tester.pump();
 
     await tester.tap(find.text('Sem comunicação'));
@@ -486,6 +526,152 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.log, ['criar Inversor principal', 'M:BPack 1 -> 10']);
     expect(tester.takeException(), isNull);
+    c.dispose();
+  });
+
+  for (final width in [393.0, 320.0]) {
+    testWidgets('botao + do Inicio cadastra inversor (${width.toInt()})',
+        (tester) async {
+      tester.view.physicalSize = Size(width, 800) * 3;
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final api = FakeApi()..result = parse(auxJson(DateTime.now()));
+      final c = RemoteBmsClient(api, MemoryConfig(_ok));
+      await c.refresh();
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: Builder(
+                  builder: (context) => HomeView(
+                      data: const HomeData(),
+                      tab: 0,
+                      onTab: (_) {},
+                      onAdd: () =>
+                          openAddDevice(context, c, link: NoBluetooth()),
+                      onAlerts: () {},
+                      onDetails: () {},
+                      onTariff: () {},
+                      onRefresh: () async {},
+                      inverters: const SizedBox(),
+                      batteries: const SizedBox(),
+                      stats: const SizedBox(),
+                      settings: const SizedBox())))));
+      final add = find.byTooltip('Adicionar dispositivo IoT');
+      expect(tester.getRect(add).left, 20);
+
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('token de administrador'), findsOneWidget);
+      expect(find.byType(EspSetupScreen), findsNothing);
+
+      c.isAdmin = true;
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.text('Adicionar dispositivo IoT'), findsOneWidget);
+      expect(find.text('Ligue o Bluetooth'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      c.dispose();
+    });
+  }
+
+  testWidgets('aba Inversores tem o botao de adicionar inversor',
+      (tester) async {
+    final c = RemoteBmsClient(FakeApi(), MemoryConfig(_ok));
+    await c.refresh();
+    c.isAdmin = false;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(child: InvertersView(client: c)))));
+    await tester.pumpAndSettle();
+    expect(find.text('Nenhum inversor cadastrado.'), findsOneWidget);
+    await tester.tap(find.text('Adicionar inversor'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('token de administrador'), findsOneWidget);
+    expect(find.text('Novo inversor'), findsNothing);
+    c.isAdmin = true;
+    await tester.tap(find.text('Adicionar inversor'));
+    await tester.pumpAndSettle();
+    expect(find.text('Novo inversor'), findsOneWidget);
+    c.dispose();
+  });
+
+  testWidgets('editar inversor mostra os parametros do aparelho dele',
+      (tester) async {
+    const linked = RemoteInverter('Principal', '77', 1, 24, 3000, 6000);
+    const loose = RemoteInverter('Oficina', null, 2, 24, 3000, 6000);
+    final c = RemoteBmsClient(FakeApi(), MemoryConfig(_ok));
+    Future<void> open(RemoteInverter? inv, {bool connected = true}) =>
+        tester.pumpWidget(MaterialApp(
+            home: InverterFormScreen(
+                key: UniqueKey(),
+                client: c,
+                existing: inv,
+                siseliDevices: () async => [('77', 'Casa'), ('88', 'Sitio')],
+                parameters:
+                    connected ? (id) => Text('parametros $id') : null)));
+
+    await open(linked);
+    await tester.pumpAndSettle();
+    expect(find.text('Configurações do inversor'), findsOneWidget);
+    expect(find.text('parametros 77'), findsOneWidget);
+    await tester.tap(find.text('Casa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sitio').last);
+    await tester.pumpAndSettle();
+    expect(find.text('parametros 88'), findsOneWidget);
+
+    await open(loose);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Escolha a comunicação'), findsOneWidget);
+    expect(find.textContaining('parametros '), findsNothing);
+
+    await open(linked, connected: false);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Conecte a conta Siseli'), findsOneWidget);
+
+    await open(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Configurações do inversor'), findsNothing);
+    expect(tester.takeException(), isNull);
+    c.dispose();
+  });
+
+  testWidgets('aba Inversores lista, atualiza e protege o cadastro',
+      (tester) async {
+    const main = RemoteInverter('Principal', null, 1, 24, 3000, 6000);
+    const extra = RemoteInverter('Oficina', null, 2, 48, 5000, 9000);
+    final api = FakeApi()..registered = [main];
+    final c = RemoteBmsClient(api, MemoryConfig(_ok));
+    await c.refresh();
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(child: InvertersView(client: c)))));
+    await tester.pumpAndSettle();
+    expect(find.text('Principal'), findsOneWidget);
+    expect(find.text('Nenhuma bateria'), findsOneWidget);
+
+    await tester.tap(find.text('Principal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Editar inversor'), findsNothing);
+
+    api.registered = [main, extra];
+    c.invertersChanged();
+    await tester.pumpAndSettle();
+    expect(find.text('Oficina'), findsOneWidget);
+
+    c.isAdmin = true;
+    await tester.tap(find.text('Principal'));
+    await tester.pumpAndSettle();
+    expect(find.text('Editar inversor'), findsOneWidget);
+    api.registered = [extra];
+    await tester.tap(find.byTooltip('Remover'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remover'));
+    await tester.pumpAndSettle();
+    expect(api.log, ['remover 1']);
+    expect(find.text('Principal'), findsNothing);
+    expect(find.text('Oficina'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
     c.dispose();
   });
 
@@ -506,10 +692,9 @@ void main() {
         expect(find.text('100'), findsOneWidget);
         expect(find.text('26,64 V'), findsOneWidget);
         expect(find.text('104,6 de 105 Ah'), findsOneWidget);
-        expect(find.text('Desligada'), findsOneWidget); // descarga
+        expect(find.text('Desligada'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // velha: aviso em linha propria, sem estourar a largura
         api.result = parse(
             auxJson(DateTime.now().subtract(const Duration(minutes: 10))));
         await r.refresh();
@@ -537,7 +722,6 @@ void main() {
             MaterialApp(home: BatteryScreen(remote: r, active: true)));
         await tester.pump();
         expect(find.text('Acesso à API'), findsOneWidget);
-        // http fora do modo dev e recusado
         await tester.enterText(
             find.widgetWithText(TextField, 'Endereço da API'),
             'http://192.168.15.18:8000');

@@ -1,49 +1,57 @@
-// Tema e peças visuais compartilhadas (estilo claro, preto + amarelo).
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-const kBlack = Color(0xFF000000);
-const kYellow = Color(0xFFECBB42);
-const kPage = Color(0xFFF2F2F2);
-const kMuted = Color(0xFF6B6B6B);
-const kLine = Color(0xFFE3E3E3);
-const kSheet =
-    Color(0xFFE9E9E9); // secao de informacoes (cinza claro, como na referencia)
-const kRed = Color(0xFFDC3C3D);
+const kPage = Color(0xFF0A0A0E);
+const kCard = Color(0xFF18181D);
+const kMuted = Color(0xFFA0A0B0);
+const kLine = Color(0x14FFFFFF);
+const kAccent = Color(0xFF7B42F6);
+const kAccentSoft = Color(0xFFB06AB3);
+const kAccentText = Color(0xFFA58BFF);
+const kOrange = Color(0xFFFF9F5A);
+const kRed = Color(0xFFE5484D);
+const kRedText = Color(0xFFFF7A7E);
+const kOnWhite = Color(0xFF121216);
 
-ThemeData amphereTheme() {
-  final scheme = ColorScheme.light(
-    primary: kBlack,
-    onPrimary: Colors.white,
-    secondary: kYellow,
-    onSecondary: kBlack,
-    tertiary: kYellow,
-    onTertiary: kBlack,
-    surface: Colors.white,
-    onSurface: kBlack,
-    error: kRed,
-    onError: Colors.white,
-    errorContainer: const Color(0xFFFBE3E3),
-    outlineVariant: const Color(0xFFD6D6D6),
+ThemeData amphereTheme({String? fontFamily}) {
+  const scheme = ColorScheme.dark(
+    primary: kAccentText,
+    onPrimary: kOnWhite,
+    secondary: kAccent,
+    onSecondary: Colors.white,
+    secondaryContainer: Color(0xFF3B2A78),
+    onSecondaryContainer: Colors.white,
+    tertiary: kOrange,
+    onTertiary: kOnWhite,
+    surface: kCard,
+    onSurface: Colors.white,
+    onSurfaceVariant: kMuted,
+    error: kRedText,
+    onError: kOnWhite,
+    errorContainer: Color(0xFF3A1A1E),
+    onErrorContainer: Colors.white,
+    outline: Color(0xFF55555F),
+    outlineVariant: Color(0xFF34343C),
   );
   final base = ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     scaffoldBackgroundColor: kPage,
-    fontFamily: GoogleFonts.redHatDisplay().fontFamily,
+    fontFamily: fontFamily ?? GoogleFonts.redHatDisplay().fontFamily,
   );
   return base.copyWith(
     cardTheme: const CardThemeData(
-      color: Colors.white,
+      color: kCard,
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20))),
+          side: BorderSide(color: kLine),
+          borderRadius: BorderRadius.all(Radius.circular(24))),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: kBlack,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: kOnWhite,
         minimumSize: const Size(0, 52),
         shape: const StadiumBorder(),
       ),
@@ -53,23 +61,85 @@ ThemeData amphereTheme() {
           borderRadius: BorderRadius.all(Radius.circular(16))),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.all(Radius.circular(16)),
-        borderSide: BorderSide(color: kBlack, width: 1.5),
+        borderSide: BorderSide(color: kAccentText, width: 1.5),
       ),
     ),
   );
 }
 
-/// Botao redondo branco (topo da tela).
-/// Pilula amarela (rotulo da casa e botao principal).
-class YellowPill extends StatelessWidget {
+class DarkCard extends StatelessWidget {
+  final EdgeInsets padding;
+  final VoidCallback? onTap;
+  final Widget child;
+  const DarkCard({
+    super.key,
+    this.padding = const EdgeInsets.all(16),
+    this.onTap,
+    required this.child,
+  });
+
+  static final _radius = BorderRadius.circular(26);
+
+  @override
+  Widget build(BuildContext context) => Material(
+        type: MaterialType.transparency,
+        child: Ink(
+          decoration: BoxDecoration(
+            borderRadius: _radius,
+            border: Border.all(color: const Color(0x1FFFFFFF)),
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xF224212A), Color(0xF218181D)],
+            ),
+          ),
+          child: InkWell(
+            borderRadius: _radius,
+            onTap: onTap,
+            child: Padding(padding: padding, child: child),
+          ),
+        ),
+      );
+}
+
+class SectionSheet extends StatelessWidget {
+  final String heading;
+  final List<Widget> children;
+  const SectionSheet(
+      {super.key, required this.heading, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+            color: kCard,
+            border: Border.all(color: kLine),
+            borderRadius: BorderRadius.circular(28)),
+        padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: Text(heading.toUpperCase(),
+                  style: const TextStyle(
+                      color: kMuted, fontSize: 12, letterSpacing: 1)),
+            ),
+            ...children,
+          ],
+        ),
+      );
+}
+
+class WhitePill extends StatelessWidget {
   final String text;
   final VoidCallback? onTap;
-  const YellowPill({super.key, required this.text, this.onTap});
+  const WhitePill({super.key, required this.text, this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: kYellow,
+      color: Colors.white,
       shape: const StadiumBorder(),
       child: InkWell(
         customBorder: const StadiumBorder(),
@@ -79,7 +149,7 @@ class YellowPill extends StatelessWidget {
           child: Text(
             text,
             style: const TextStyle(
-                fontWeight: FontWeight.w600, color: kBlack, fontSize: 15),
+                fontWeight: FontWeight.w600, color: kOnWhite, fontSize: 15),
           ),
         ),
       ),
@@ -87,7 +157,6 @@ class YellowPill extends StatelessWidget {
   }
 }
 
-/// Linha "nome ........ valor" usada nas secoes.
 class KeyValueRow extends StatelessWidget {
   final String label;
   final String value;
@@ -99,7 +168,6 @@ class KeyValueRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
         children: [
-          // rotulo longo ou fonte grande: corta o rotulo, nunca o valor
           Expanded(
             child: Text(label,
                 overflow: TextOverflow.ellipsis,
@@ -115,68 +183,13 @@ class KeyValueRow extends StatelessWidget {
   }
 }
 
-/// Barra de navegacao flutuante e preta; o item selecionado fica num circulo amarelo.
-class FloatingNav extends StatelessWidget {
-  final List<(IconData, String)> items;
-  final int index;
-  final ValueChanged<int> onTap;
-  const FloatingNav(
-      {super.key,
-      required this.items,
-      required this.index,
-      required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 72,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration:
-          BoxDecoration(color: kBlack, borderRadius: BorderRadius.circular(40)),
-      child: Row(
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: Center(
-                child: Tooltip(
-                  message: items[i].$2,
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => onTap(i),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: i == index ? kYellow : Colors.transparent,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(items[i].$1,
-                          color: i == index ? kBlack : Colors.white, size: 24),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Barra fixa do topo (sticky): titulo centralizado e linha extra (status ou [bottom]). Atualiza por deslizar.
 class StickyBarDelegate extends SliverPersistentHeaderDelegate {
   final String title;
   final String? status;
-  final Widget? bottom;
-  const StickyBarDelegate({
-    required this.title,
-    this.status,
-    this.bottom,
-  });
+  const StickyBarDelegate({required this.title, this.status});
 
   @override
-  double get minExtent => bottom == null ? 84 : 96;
+  double get minExtent => 84;
 
   @override
   double get maxExtent => minExtent;
@@ -185,8 +198,7 @@ class StickyBarDelegate extends SliverPersistentHeaderDelegate {
   Widget build(
       BuildContext context, double shrinkOffset, bool overlapsContent) {
     return Container(
-      height:
-          maxExtent, // a altura precisa ser a do sliver, senao o layout quebra
+      height: maxExtent,
       color: kPage,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Stack(
@@ -200,6 +212,8 @@ class StickyBarDelegate extends SliverPersistentHeaderDelegate {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           fontSize: 22, fontWeight: FontWeight.w600)),
                   if (status != null)
@@ -207,7 +221,6 @@ class StickyBarDelegate extends SliverPersistentHeaderDelegate {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: kMuted, fontSize: 13)),
-                  if (bottom != null) bottom!,
                 ],
               ),
             ),
@@ -219,22 +232,21 @@ class StickyBarDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant StickyBarDelegate old) =>
-      old.title != title ||
-      old.status != status ||
-      old.bottom.runtimeType != bottom.runtimeType;
+      old.title != title || old.status != status;
 }
 
-/// Secao recolhivel: cabecalho com seta, titulo e valor a direita.
 class Accordion extends StatefulWidget {
   final String title;
   final String? trailing;
   final bool initiallyOpen;
+  final bool enabled;
   final List<Widget> children;
   const Accordion({
     super.key,
     required this.title,
     this.trailing,
     this.initiallyOpen = false,
+    this.enabled = true,
     required this.children,
   });
 
@@ -246,31 +258,47 @@ class _AccordionState extends State<Accordion> {
   late bool _open = widget.initiallyOpen;
 
   @override
+  void didUpdateWidget(Accordion old) {
+    super.didUpdateWidget(old);
+    if (!widget.enabled) _open = false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final open = _open && widget.enabled;
+    final color = widget.enabled ? null : kMuted;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          onTap: () => setState(() => _open = !_open),
+          onTap: widget.enabled ? () => setState(() => _open = !_open) : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
             child: Row(
               children: [
-                Icon(_open ? Icons.arrow_drop_up : Icons.arrow_drop_down),
+                if (widget.enabled)
+                  Icon(open ? Icons.arrow_drop_up : Icons.arrow_drop_down)
+                else
+                  const SizedBox(
+                      width: 24,
+                      child: Icon(Icons.lock_outline, size: 18, color: kMuted)),
                 const SizedBox(width: 2),
                 Expanded(
                   child: Text(widget.title,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 20, fontWeight: FontWeight.w400)),
+                      style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w400,
+                          color: color)),
                 ),
                 if (widget.trailing != null)
-                  Text(widget.trailing!, style: const TextStyle(fontSize: 16)),
+                  Text(widget.trailing!,
+                      style: TextStyle(fontSize: 16, color: color)),
               ],
             ),
           ),
         ),
-        if (_open)
+        if (open)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             child: Column(children: widget.children),

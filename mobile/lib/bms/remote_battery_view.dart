@@ -1,4 +1,3 @@
-// Conteudo da aba Bateria no modo "Internet": leituras do ESP32 guardadas na API.
 import 'package:flutter/material.dart';
 
 import '../env.dart';
@@ -15,7 +14,6 @@ String _hhmm(DateTime t) =>
 String _hhmmss(DateTime t) =>
     [t.hour, t.minute, t.second].map((v) => '$v'.padLeft(2, '0')).join(':');
 
-/// Linha curta para a barra do topo.
 String remoteStatusLine(RemoteBmsClient c) {
   final s = switch (c.state) {
     RemoteState.connected => c.lastFetch == null
@@ -23,7 +21,7 @@ String remoteStatusLine(RemoteBmsClient c) {
         : 'Pela internet · ${_hhmmss(c.lastFetch!)}',
     RemoteState.connecting => 'Consultando a API…',
     RemoteState.lost => 'Sem resposta da API',
-    RemoteState.authFailed => 'Token recusado',
+    RemoteState.authFailed => 'Acesso recusado',
     RemoteState.notConfigured => 'Pela internet · configurar acesso',
     RemoteState.idle => 'Pela internet',
   };
@@ -32,11 +30,9 @@ String remoteStatusLine(RemoteBmsClient c) {
 
 class RemoteBatteryView extends StatelessWidget {
   final RemoteBmsClient client;
-
-  /// Aparelhos da conta Siseli, para ligar um inversor a um deles.
-  final SiseliDevices? siseliDevices;
+  final bool showNotices;
   const RemoteBatteryView(
-      {super.key, required this.client, this.siseliDevices});
+      {super.key, required this.client, this.showNotices = false});
 
   RemoteBmsClient get _c => client;
 
@@ -46,7 +42,11 @@ class RemoteBatteryView extends StatelessWidget {
     switch (_c.state) {
       case RemoteState.notConfigured:
       case RemoteState.authFailed:
-        children.add(_AccessForm(client: _c));
+        children.add(_c.config.usesAccount
+            ? const Padding(
+                padding: EdgeInsets.only(top: 48),
+                child: Center(child: Text('Sua sessão terminou.')))
+            : _AccessForm(client: _c));
       case RemoteState.idle:
       case RemoteState.connecting:
         if (_c.batteries.isEmpty) {
@@ -59,31 +59,23 @@ class RemoteBatteryView extends StatelessWidget {
         }
       case RemoteState.connected:
       case RemoteState.lost:
-        if (_c.state == RemoteState.lost) _notice(children, _c.message!);
+        if (showNotices && _c.state == RemoteState.lost) {
+          _notice(children, _c.message!);
+        }
         if (_c.batteries.isEmpty) {
           children.add(_empty());
         } else {
           children.addAll(_cards());
         }
-        children.add(const SizedBox(height: 8));
-        if (_c.isAdmin == true) {
-          children.add(Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => InvertersScreen(
-                      client: _c, siseliDevices: siseliDevices))),
-              icon: const Icon(Icons.settings_input_component_outlined),
-              label: const Text('Gerenciar inversores'),
+        if (!_c.config.usesAccount) {
+          children.add(const SizedBox(height: 8));
+          children.add(Center(
+            child: TextButton(
+              onPressed: () => _editAccess(context),
+              child: const Text('Trocar endereço ou token'),
             ),
           ));
         }
-        children.add(Center(
-          child: TextButton(
-            onPressed: () => _editAccess(context),
-            child: const Text('Trocar endereço ou token'),
-          ),
-        ));
     }
     return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
@@ -93,29 +85,35 @@ class RemoteBatteryView extends StatelessWidget {
         margin: const EdgeInsets.only(top: 12),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-            color: const Color(0xFFFFF4D6),
+            color: const Color(0xFF33291A),
             borderRadius: BorderRadius.circular(16)),
         child: Text(text),
       ));
 
-  Widget _empty() => const Padding(
-        padding: EdgeInsets.only(top: 40),
-        child: Column(
-          children: [
-            Icon(Icons.cloud_queue, size: 48, color: kMuted),
-            SizedBox(height: 12),
-            Text('Nenhuma bateria na API',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
-            SizedBox(height: 6),
-            Text('Elas aparecem quando o ESP32 enviar a primeira leitura.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: kMuted, fontSize: 15)),
-          ],
-        ),
-      );
+  Widget _empty() => _c.state == RemoteState.lost
+      ? const Padding(
+          padding: EdgeInsets.only(top: 40),
+          child: Center(
+              child: Text('Sem dados das baterias agora.',
+                  style: TextStyle(color: kMuted, fontSize: 15))))
+      : const Padding(
+          padding: EdgeInsets.only(top: 40),
+          child: Column(
+            children: [
+              Icon(Icons.cloud_queue, size: 48, color: kMuted),
+              SizedBox(height: 12),
+              Text('Nenhuma bateria na API',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+              SizedBox(height: 6),
+              Text(
+                  'As leituras aparecem quando um Amphere da sua conta enviar os dados.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: kMuted, fontSize: 15)),
+            ],
+          ),
+        );
 
-  // Uma secao por inversor: nome, carga media e as baterias dele.
   List<Widget> _cards() => [
         for (final (inverter, list) in _c.groups) ...[
           const SizedBox(height: 20),
@@ -132,6 +130,7 @@ class RemoteBatteryView extends StatelessWidget {
             _BatteryCard(
               battery: b,
               stale: b.latest != null && _c.isStale(b.latest!),
+              showNotices: showNotices,
             ),
           ],
         ],
@@ -140,7 +139,7 @@ class RemoteBatteryView extends StatelessWidget {
   void _editAccess(BuildContext context) => showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: kPage,
+        backgroundColor: kCard,
         builder: (ctx) => Padding(
           padding: EdgeInsets.fromLTRB(
               20, 20, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
@@ -154,11 +153,9 @@ class RemoteBatteryView extends StatelessWidget {
 class _InverterHeader extends StatelessWidget {
   final String name;
 
-  /// Carga media das baterias com leitura atual; null se nenhuma tiver.
   final double? soc;
   final int count;
 
-  /// "48 V · 5.000 W nominal · 10.000 W pico"
   final String? details;
   const _InverterHeader(
       {required this.name,
@@ -198,7 +195,9 @@ class _InverterHeader extends StatelessWidget {
 class _BatteryCard extends StatelessWidget {
   final RemoteBattery battery;
   final bool stale;
-  const _BatteryCard({required this.battery, required this.stale});
+  final bool showNotices;
+  const _BatteryCard(
+      {required this.battery, required this.stale, required this.showNotices});
 
   @override
   Widget build(BuildContext context) {
@@ -206,7 +205,9 @@ class _BatteryCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-          color: Colors.white, borderRadius: BorderRadius.circular(20)),
+          color: kCard,
+          border: Border.all(color: kLine),
+          borderRadius: BorderRadius.circular(24)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -220,8 +221,8 @@ class _BatteryCard extends StatelessWidget {
               ),
               if (r != null)
                 Text(_hhmm(r.measuredAt),
-                    style:
-                        TextStyle(color: stale ? kRed : kMuted, fontSize: 13)),
+                    style: TextStyle(
+                        color: stale ? kRedText : kMuted, fontSize: 13)),
             ],
           ),
           if (r == null)
@@ -245,12 +246,12 @@ class _BatteryCard extends StatelessWidget {
             : 'Descarregando';
     final power = r.power ?? r.voltage * r.current;
     return [
-      if (stale)
+      if (showNotices && stale)
         const Padding(
           padding: EdgeInsets.only(top: 4),
           child: Text(
-              'Leitura desatualizada: o ESP32 não envia há mais de 2 min.',
-              style: TextStyle(color: kRed, fontSize: 13)),
+              'Leitura desatualizada: o Amphere não envia há mais de 2 min.',
+              style: TextStyle(color: kRedText, fontSize: 13)),
         ),
       const SizedBox(height: 8),
       Row(
@@ -270,7 +271,7 @@ class _BatteryCard extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerRight,
                 child: FittedBox(
-                    fit: BoxFit.scaleDown, child: YellowPill(text: flow)),
+                    fit: BoxFit.scaleDown, child: WhitePill(text: flow)),
               ),
             ),
           ),
@@ -284,12 +285,12 @@ class _BatteryCard extends StatelessWidget {
           _stat('Potência', '${power.abs().round()} W'),
         ],
       ),
-      if (r.errorBits != null && r.errorBits != 0)
+      if (showNotices && r.errorBits != null && r.errorBits != 0)
         Container(
           margin: const EdgeInsets.only(top: 12),
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-              color: const Color(0xFFFBE3E3),
+              color: const Color(0xFF3A1A1E),
               borderRadius: BorderRadius.circular(16)),
           child: Text(
               'A BMS indica alarme (código 0x${r.errorBits!.toRadixString(16).toUpperCase()}). '
@@ -370,16 +371,18 @@ class _BatteryCard extends StatelessWidget {
               width: w,
               padding: const EdgeInsets.symmetric(vertical: 8),
               decoration: BoxDecoration(
-                color: k == hi && hi != lo ? kYellow : kPage,
+                color: k == hi && hi != lo ? kAccent : const Color(0xFF24242B),
                 borderRadius: BorderRadius.circular(14),
                 border: k == lo && hi != lo
-                    ? Border.all(color: kBlack, width: 1.5)
+                    ? Border.all(color: Colors.white, width: 1.5)
                     : null,
               ),
               child: Column(
                 children: [
                   Text('${k + 1}',
-                      style: const TextStyle(color: kMuted, fontSize: 12)),
+                      style: TextStyle(
+                          color: k == hi && hi != lo ? Colors.white : kMuted,
+                          fontSize: 12)),
                   Text(_n(r.cellsMv[k] / 1000, 3),
                       style: const TextStyle(
                           fontSize: 15, fontWeight: FontWeight.w600)),
@@ -392,7 +395,6 @@ class _BatteryCard extends StatelessWidget {
   }
 }
 
-/// Endereco da API e token de leitor. Guardados so no aparelho.
 class _AccessForm extends StatefulWidget {
   final RemoteBmsClient client;
   final VoidCallback? onSaved;
@@ -445,7 +447,8 @@ class _AccessFormState extends State<_AccessForm> {
               failed
                   ? 'A API recusou o token. Gere um novo com "novo-leitor" e cole aqui.'
                   : 'Use um token de leitor criado na API. Ele fica guardado só neste celular.',
-              style: TextStyle(color: failed ? kRed : kMuted, fontSize: 15)),
+              style:
+                  TextStyle(color: failed ? kRedText : kMuted, fontSize: 15)),
           const SizedBox(height: 16),
           TextField(
             controller: _url,

@@ -1,21 +1,14 @@
-// Aba Bateria: leituras das BMS JK que o ESP32 envia para a API (web/).
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
-import 'inverters_screen.dart';
 import 'remote_battery_view.dart';
 import 'remote_bms.dart';
 
 class BatteryScreen extends StatefulWidget {
   final RemoteBmsClient remote;
 
-  /// Aparelhos da conta Siseli (para o cadastro de inversores).
-  final SiseliDevices? siseliDevices;
-
-  /// A tela esta visivel. So consulta quando ativa e com o app em primeiro plano.
   final bool active;
 
-  /// Aberta fora do painel (pela tela de login): mostra o botao de voltar.
   final bool standalone;
 
   const BatteryScreen({
@@ -23,7 +16,6 @@ class BatteryScreen extends StatefulWidget {
     required this.remote,
     required this.active,
     this.standalone = false,
-    this.siseliDevices,
   });
 
   @override
@@ -56,7 +48,6 @@ class _BatteryScreenState extends State<BatteryScreen>
     super.dispose();
   }
 
-  // Em segundo plano para de consultar. "inactive" (ex.: dialogo na frente) nao conta.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final fg = switch (state) {
@@ -87,10 +78,8 @@ class _BatteryScreenState extends State<BatteryScreen>
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
                 sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-                    RemoteBatteryView(
-                        client: _r, siseliDevices: widget.siseliDevices)
-                  ]),
+                  delegate: SliverChildListDelegate(
+                      [RemoteBatteryView(client: _r, showNotices: true)]),
                 ),
               ),
             ],

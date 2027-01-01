@@ -1,7 +1,3 @@
-// Bateria pela internet: leituras que o ESP32 envia para a API (web/).
-// Com token "reader" o app so consulta; com token "admin" tambem cadastra os
-// inversores e liga as baterias a eles (nunca envia leituras nem fala com a BMS).
-//   GET {api}/api/v1/batteries  →  baterias e a ultima leitura de cada
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -10,9 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../auth/account.dart';
 import '../env.dart';
 
-/// Uma leitura guardada pela API.
 class RemoteReading {
   final DateTime measuredAt;
   final double voltage;
@@ -56,7 +52,6 @@ class RemoteReading {
     required this.cellsMv,
   });
 
-  /// Lanca [FormatException] se faltar campo obrigatorio.
   factory RemoteReading.fromJson(Map<String, dynamic> j) {
     double req(String k) {
       final v = j[k];
@@ -101,17 +96,14 @@ class RemoteReading {
   int get lowest => cellsMv.isEmpty ? -1 : cellsMv.indexOf(cellsMv.reduce(min));
 }
 
-/// Tensoes de banco aceitas pela API.
 const kBankVoltages = [12, 24, 48];
 
-/// Dados de um inversor, como o usuario cadastra.
 class InverterInput {
   final String name;
   final int batteryVoltage;
   final int ratedW;
   final int peakW;
 
-  /// Aparelho na nuvem Siseli; null = inversor sem comunicacao.
   final String? siseliDeviceId;
   const InverterInput({
     required this.name,
@@ -130,18 +122,15 @@ class InverterInput {
       };
 }
 
-/// Inversor cadastrado na API.
 class RemoteInverter {
   final int? id;
   final String name;
 
-  /// Aparelho na nuvem Siseli; so o inversor com comunicacao tem.
   final String? siseliDeviceId;
   final int? batteryVoltage;
   final int? ratedW;
   final int? peakW;
 
-  /// MACs das baterias ligadas (so vem em GET /inverters).
   final List<String> batteryMacs;
 
   const RemoteInverter(this.name,
@@ -169,7 +158,6 @@ class RemoteInverter {
     );
   }
 
-  /// Igualdade pelo cadastro (id), ou pelo nome quando nao ha id.
   @override
   bool operator ==(Object other) =>
       other is RemoteInverter &&
@@ -182,14 +170,12 @@ class RemoteInverter {
       id != null ? id.hashCode : Object.hash(name, siseliDeviceId);
 }
 
-/// Uma BMS conhecida pela API (identificada pelo MAC Bluetooth).
 class RemoteBattery {
   final String mac;
   final String name;
   final DateTime lastSeen;
   final RemoteReading? latest;
 
-  /// Null: ainda nao ligada a um inversor na API.
   final RemoteInverter? inverter;
   const RemoteBattery(this.mac, this.name, this.lastSeen, this.latest,
       [this.inverter]);
@@ -210,15 +196,87 @@ class RemoteBattery {
   }
 }
 
-/// Endereco da API e token de leitor. Guardados so no aparelho.
+class PairedBattery {
+  final String mac;
+  final String name;
+  const PairedBattery(this.mac, this.name);
+}
+
+class PairingDevice {
+  final int id;
+  final String name;
+  final bool online;
+  final List<PairedBattery> batteries;
+  const PairingDevice(this.id, this.name, this.online, this.batteries);
+
+  factory PairingDevice.fromJson(Map<String, dynamic> j) => PairingDevice(
+        (j['id'] as num).toInt(),
+        '${j['name']}',
+        j['online'] == true,
+        [
+          for (final b in j['batteries'] as List)
+            PairedBattery('${b['mac']}', '${b['name']}')
+        ],
+      );
+}
+
+class FoundBattery {
+  final String mac;
+  final String name;
+  final int rssi;
+  const FoundBattery(this.mac, this.name, this.rssi);
+
+  String get label => name.isEmpty ? 'BMS sem nome' : name;
+
+  String get signal => rssi >= -70
+      ? 'sinal bom'
+      : rssi >= -85
+          ? 'sinal médio'
+          : 'sinal fraco';
+}
+
+class BatteryScan {
+  final String status;
+  final List<FoundBattery> found;
+  const BatteryScan(this.status, this.found);
+
+  bool get running => status == 'waiting' || status == 'scanning';
+
+  factory BatteryScan.fromJson(Object? j) {
+    if (j is! Map || j['found'] is! List) {
+      throw const RemoteApiException('Resposta inesperada da API.');
+    }
+    return BatteryScan('${j['status']}', [
+      for (final b in j['found'] as List)
+        FoundBattery('${b['mac']}', '${b['name']}', (b['rssi'] as num).toInt())
+    ]);
+  }
+}
+
+class PairingCode {
+  final int id;
+  final String code;
+  const PairingCode(this.id, this.code);
+}
+
+class PairingCodeUse {
+  final String status;
+  final int? deviceId;
+  const PairingCodeUse(this.status, [this.deviceId]);
+}
+
 class RemoteConfig {
   final String apiUrl;
   final String token;
-  const RemoteConfig({this.apiUrl = kDefaultApiUrl, this.token = kDevToken});
+  final bool usesAccount;
+  const RemoteConfig({this.apiUrl = kDefaultApiUrl, this.token = kDevToken})
+      : usesAccount = false;
+  const RemoteConfig.account(this.apiUrl)
+      : token = '',
+        usesAccount = true;
 
-  bool get complete => apiUrl.isNotEmpty && token.isNotEmpty;
+  bool get complete => apiUrl.isNotEmpty && (usesAccount || token.isNotEmpty);
 
-  /// Fora do modo dev, so https. Devolve o problema, ou null se estiver ok.
   static String? checkUrl(String url) {
     final u = Uri.tryParse(url);
     if (u == null ||
@@ -243,7 +301,6 @@ class PrefsRemoteConfigStore implements RemoteConfigStore {
 
   @override
   Future<RemoteConfig> load() async {
-    // modo dev com dev.json completo: ele manda (trocar o token = editar o dev.json)
     if (kDevMode && const RemoteConfig().complete) return const RemoteConfig();
     final raw = (await SharedPreferences.getInstance()).getString(_key);
     if (raw == null) return const RemoteConfig();
@@ -251,7 +308,6 @@ class PrefsRemoteConfigStore implements RemoteConfigStore {
       final m = jsonDecode(raw) as Map;
       final c = RemoteConfig(
           apiUrl: '${m['api'] ?? ''}', token: '${m['token'] ?? ''}');
-      // no modo dev, campo vazio volta ao padrao do dev.json
       return kDevMode && !c.complete ? const RemoteConfig() : c;
     } catch (_) {
       return const RemoteConfig();
@@ -264,12 +320,32 @@ class PrefsRemoteConfigStore implements RemoteConfigStore {
           .setString(_key, jsonEncode({'api': c.apiUrl, 'token': c.token}));
 }
 
-/// Token recusado (401/403): nao adianta tentar de novo com o mesmo.
-class RemoteAuthException implements Exception {
-  const RemoteAuthException();
+class AccountConfigStore implements RemoteConfigStore {
+  final Account account;
+  final RemoteConfigStore fallback;
+  const AccountConfigStore(this.account, this.fallback);
+
+  @override
+  Future<RemoteConfig> load() async {
+    await account.load();
+    final session = account.session;
+    return session == null
+        ? await fallback.load()
+        : RemoteConfig.account(session.apiUrl);
+  }
+
+  @override
+  Future<void> save(RemoteConfig c) async {
+    if (!c.usesAccount) await fallback.save(c);
+  }
 }
 
-/// Cadastro recusado pela API; [message] e para mostrar ao usuario.
+class RemoteAuthException implements Exception {
+  const RemoteAuthException();
+  @override
+  String toString() => 'A API recusou o acesso. Entre de novo.';
+}
+
 class RemoteApiException implements Exception {
   final String message;
   const RemoteApiException(this.message);
@@ -278,13 +354,10 @@ class RemoteApiException implements Exception {
 }
 
 abstract class BatteryApi {
-  /// Lanca [RemoteAuthException] se o token for recusado.
   Future<List<RemoteBattery>> batteries(RemoteConfig config);
 
-  /// Tipo do token: "reader", "admin" ou "device".
   Future<String> kind(RemoteConfig config);
 
-  // Cadastro (token admin). Erros: [RemoteApiException].
   Future<List<RemoteInverter>> inverters(RemoteConfig config);
   Future<RemoteInverter> createInverter(RemoteConfig config, InverterInput i);
   Future<RemoteInverter> updateInverter(
@@ -292,11 +365,22 @@ abstract class BatteryApi {
   Future<void> deleteInverter(RemoteConfig config, int id);
   Future<void> setBatteryInverter(
       RemoteConfig config, String mac, int? inverterId);
+
+  Future<List<PairingDevice>> pairingDevices(RemoteConfig config);
+  Future<PairingCode> createPairingCode(RemoteConfig config);
+  Future<PairingCodeUse> pairingCodeUse(RemoteConfig config, int codeId);
+  Future<void> removeDevice(RemoteConfig config, int deviceId);
+  Future<BatteryScan> startBatteryScan(RemoteConfig config, int deviceId);
+  Future<BatteryScan> batteryScan(RemoteConfig config, int deviceId);
+  Future<void> pairBattery(RemoteConfig config, int deviceId, String mac);
+  Future<void> unpairBattery(RemoteConfig config, int deviceId, String mac);
 }
 
 class HttpBatteryApi implements BatteryApi {
   final http.Client _http;
-  HttpBatteryApi([http.Client? client]) : _http = client ?? http.Client();
+  final Account? account;
+  HttpBatteryApi({http.Client? client, this.account})
+      : _http = client ?? http.Client();
 
   static const timeout = Duration(seconds: 10);
 
@@ -307,8 +391,8 @@ class HttpBatteryApi implements BatteryApi {
     return Uri.parse('$base/api/v1/$path');
   }
 
-  Map<String, String> _headers(RemoteConfig c) => {
-        'Authorization': 'Bearer ${c.token}',
+  Map<String, String> _headers(String token) => {
+        'Authorization': 'Bearer $token',
         'Accept': 'application/json',
         'Content-Type': 'application/json',
       };
@@ -316,10 +400,39 @@ class HttpBatteryApi implements BatteryApi {
   Object? _json(http.Response r) =>
       r.bodyBytes.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
 
-  /// Leitura periodica: 401/403 = token recusado.
+  Future<http.Response> _request(String method, RemoteConfig c, String path,
+      [Object? body]) async {
+    Future<http.Response> once(String token) async {
+      final req = http.Request(method, _url(c, path))
+        ..headers.addAll(_headers(token));
+      if (body != null) req.body = jsonEncode(body);
+      return http.Response.fromStream(await _http.send(req).timeout(timeout));
+    }
+
+    Future<http.Response> send(String token) async {
+      try {
+        return await once(token);
+      } on http.ClientException {
+        if (method != 'GET') rethrow;
+        return once(token);
+      }
+    }
+
+    if (!c.usesAccount) return send(c.token);
+    final account = this.account;
+    if (account == null) throw const RemoteAuthException();
+    try {
+      final token = await account.accessToken();
+      final r = await send(token);
+      if (r.statusCode != 401) return r;
+      return await send(await account.accessToken(rejected: token));
+    } on SessionEndedException {
+      throw const RemoteAuthException();
+    }
+  }
+
   Future<Object?> _get(RemoteConfig c, String path) async {
-    final r =
-        await _http.get(_url(c, path), headers: _headers(c)).timeout(timeout);
+    final r = await _request('GET', c, path);
     if (r.statusCode == 401 || r.statusCode == 403) {
       throw const RemoteAuthException();
     }
@@ -329,20 +442,18 @@ class HttpBatteryApi implements BatteryApi {
     return _json(r);
   }
 
-  /// Cadastro: erros viram mensagem para o usuario.
   Future<Object?> _send(String method, RemoteConfig c, String path,
       [Object? body]) async {
-    final req = http.Request(method, _url(c, path))
-      ..headers.addAll(_headers(c));
-    if (body != null) req.body = jsonEncode(body);
-    final r =
-        await http.Response.fromStream(await _http.send(req).timeout(timeout));
+    final r = await _request(method, c, path, body);
     if (r.statusCode >= 200 && r.statusCode < 300) return _json(r);
     final detail = switch (_safeJson(r)) {
       {'detail': final String d} => d,
       {'detail': [{'msg': final String m}, ...]} => m,
       _ => null,
     };
+    if (detail != null && path.startsWith('devices')) {
+      throw RemoteApiException(detail);
+    }
     throw RemoteApiException(switch (r.statusCode) {
       401 => 'Token recusado pela API.',
       403 => 'Este token só consulta. Use um token de administrador.',
@@ -407,21 +518,62 @@ class HttpBatteryApi implements BatteryApi {
   Future<void> setBatteryInverter(
           RemoteConfig c, String mac, int? inverterId) =>
       _send('PUT', c, 'batteries/$mac/inverter', {'inverter_id': inverterId});
+
+  @override
+  Future<List<PairingDevice>> pairingDevices(RemoteConfig c) async {
+    final body = await _send('GET', c, 'devices');
+    return [
+      for (final d in (body is List ? body : const []))
+        PairingDevice.fromJson(d as Map<String, dynamic>)
+    ];
+  }
+
+  @override
+  Future<PairingCode> createPairingCode(RemoteConfig c) async =>
+      switch (await _send('POST', c, 'devices/pairing-code')) {
+        {'id': final int id, 'code': final String code} =>
+          PairingCode(id, code),
+        _ => throw const RemoteApiException('Resposta inesperada da API.'),
+      };
+
+  @override
+  Future<PairingCodeUse> pairingCodeUse(RemoteConfig c, int codeId) async =>
+      switch (await _send('GET', c, 'devices/pairing-code/$codeId')) {
+        {'status': final String status, 'device_id': final int? id} =>
+          PairingCodeUse(status, id),
+        _ => throw const RemoteApiException('Resposta inesperada da API.'),
+      };
+
+  @override
+  Future<void> removeDevice(RemoteConfig c, int id) =>
+      _send('DELETE', c, 'devices/$id');
+
+  @override
+  Future<BatteryScan> startBatteryScan(RemoteConfig c, int id) async =>
+      BatteryScan.fromJson(await _send('POST', c, 'devices/$id/scan'));
+
+  @override
+  Future<BatteryScan> batteryScan(RemoteConfig c, int id) async =>
+      BatteryScan.fromJson(await _send('GET', c, 'devices/$id/scan'));
+
+  @override
+  Future<void> pairBattery(RemoteConfig c, int id, String mac) =>
+      _send('POST', c, 'devices/$id/batteries', {'mac': mac});
+
+  @override
+  Future<void> unpairBattery(RemoteConfig c, int id, String mac) =>
+      _send('DELETE', c, 'devices/$id/batteries/$mac');
 }
 
 enum RemoteState {
-  /// Falta endereco ou token.
   notConfigured,
   idle,
 
-  /// Primeira consulta em andamento.
   connecting,
   connected,
 
-  /// Ultima consulta falhou; tentando de novo.
   lost,
 
-  /// Token recusado.
   authFailed,
 }
 
@@ -430,16 +582,17 @@ class RemoteBmsClient extends ChangeNotifier {
   final RemoteConfigStore store;
   RemoteBmsClient(this.api, this.store);
 
-  /// Intervalo entre consultas (o ESP32 envia a cada 30 s).
-  static const every = Duration(seconds: 15);
+  static const every = Duration(seconds: 5);
 
-  /// Leitura mais velha que isto: aviso de "desatualizada".
   static const staleAfter = Duration(minutes: 2);
   static const backoff = [
     Duration(seconds: 5),
     Duration(seconds: 15),
     Duration(seconds: 30),
   ];
+
+  static const failuresToWarn = 2;
+  int _failedPolls = 0;
 
   RemoteState _state = RemoteState.idle;
   RemoteState get state => _state;
@@ -448,15 +601,34 @@ class RemoteBmsClient extends ChangeNotifier {
   List<RemoteBattery> batteries = [];
   DateTime? lastFetch;
 
-  /// Token de administrador: pode cadastrar inversores. Null = ainda nao sabe.
   bool? isAdmin;
 
-  // ---------- cadastro de inversores (token admin) ----------
+  String? get manageProblem => switch (_state) {
+        RemoteState.notConfigured =>
+          'Antes, configure o acesso à API na aba Baterias.',
+        RemoteState.authFailed =>
+          'A API recusou o token. Troque-o na aba Baterias.',
+        _ => switch (isAdmin) {
+            true => null,
+            false =>
+              'Seu token só consulta. Para cadastrar, use um token de administrador.',
+            null => 'Ainda sem resposta da API. Tente de novo em instantes.',
+          },
+      };
 
-  Future<List<RemoteInverter>> loadInverters() => api.inverters(config);
+  int _invertersRevision = 0;
+  int get invertersRevision => _invertersRevision;
 
-  /// Cria ou altera o inversor e liga a ele exatamente as baterias [macs].
-  /// Uma bateria so fica em um inversor: as escolhidas saem do anterior.
+  void invertersChanged() {
+    _invertersRevision++;
+    _notify();
+  }
+
+  Future<List<RemoteInverter>> loadInverters() async {
+    await load();
+    return api.inverters(config);
+  }
+
   Future<RemoteInverter> saveInverter(
       {int? id,
       required InverterInput input,
@@ -464,6 +636,7 @@ class RemoteBmsClient extends ChangeNotifier {
     final inv = id == null
         ? await api.createInverter(config, input)
         : await api.updateInverter(config, id, input);
+    invertersChanged();
     for (final b in batteries) {
       final mine = b.inverter?.id == inv.id;
       final want = macs.contains(b.mac);
@@ -474,9 +647,9 @@ class RemoteBmsClient extends ChangeNotifier {
     return inv;
   }
 
-  /// Remove o inversor; as baterias dele ficam sem inversor.
   Future<void> deleteInverter(int id) async {
     await api.deleteInverter(config, id);
+    invertersChanged();
     await refresh();
   }
 
@@ -486,7 +659,6 @@ class RemoteBmsClient extends ChangeNotifier {
   int _generation = 0;
   Timer? _next;
 
-  /// Invalida a consulta em andamento e cancela a proxima.
   void _stop() {
     _generation++;
     _next?.cancel();
@@ -502,8 +674,6 @@ class RemoteBmsClient extends ChangeNotifier {
 
   final _holders = <Object>{};
 
-  /// A tela [who] esta visivel e o app em primeiro plano. Consulta enquanto
-  /// alguma tela quiser (Inicio e Bateria usam o mesmo cliente).
   Future<void> setActive(bool on, {Object who = 'bateria'}) async {
     on ? _holders.add(who) : _holders.remove(who);
     final active = _holders.isNotEmpty;
@@ -540,7 +710,6 @@ class RemoteBmsClient extends ChangeNotifier {
     }
   }
 
-  /// Consulta agora e espera a resposta (ex.: depois de um cadastro).
   Future<void> refresh() async {
     await load();
     if (!config.complete) return;
@@ -556,40 +725,40 @@ class RemoteBmsClient extends ChangeNotifier {
 
   bool _alive(int gen) => gen == _generation && !_disposed;
 
-  /// Uma consulta; agenda a proxima com Timer (cancelavel por _stop).
   Future<void> _poll(int gen, int failures) async {
     try {
       final list = await api.batteries(config);
       if (!_alive(gen)) return;
-      // tipo do token: uma vez por configuracao (libera o cadastro no app)
       if (isAdmin == null) {
         try {
-          isAdmin = await api.kind(config) == 'admin';
+          isAdmin = const {'admin', 'user'}.contains(await api.kind(config));
         } catch (_) {}
         if (!_alive(gen)) return;
       }
       batteries = list;
       lastFetch = DateTime.now();
       failures = 0;
+      _failedPolls = 0;
       message = null;
       _set(RemoteState.connected);
     } on RemoteAuthException {
       if (!_alive(gen)) return;
-      message = 'Token recusado pela API.';
+      message = 'Acesso recusado pela API.';
       _set(RemoteState.authFailed);
       return;
     } catch (_) {
       if (!_alive(gen)) return;
       failures++;
-      message = 'Sem resposta da API. Verifique a internet do celular.';
-      _set(RemoteState.lost);
+      if (++_failedPolls >= failuresToWarn || batteries.isEmpty) {
+        message = 'Sem resposta da API das baterias.';
+        _set(RemoteState.lost);
+      }
     }
     final wait =
         failures == 0 ? every : backoff[min(failures - 1, backoff.length - 1)];
     if (_active) _next = Timer(wait, () => unawaited(_poll(gen, failures)));
   }
 
-  /// Baterias agrupadas por inversor, na ordem da API (sem inversor por ultimo).
   List<(RemoteInverter?, List<RemoteBattery>)> get groups {
     final out = <(RemoteInverter?, List<RemoteBattery>)>[];
     for (final b in batteries) {
@@ -603,7 +772,6 @@ class RemoteBmsClient extends ChangeNotifier {
     return out;
   }
 
-  /// Baterias do inversor com este id na nuvem Siseli.
   List<RemoteBattery> ofSiseli(String? deviceId) => deviceId == null
       ? const []
       : [
@@ -611,15 +779,11 @@ class RemoteBmsClient extends ChangeNotifier {
             if (b.inverter?.siseliDeviceId == deviceId) b
         ];
 
-  /// Leituras atuais (nao desatualizadas) destas baterias.
   List<RemoteReading> live(Iterable<RemoteBattery> of, [DateTime? now]) => [
         for (final b in of)
           if (b.latest != null && !isStale(b.latest!, now)) b.latest!
       ];
 
-  /// Carga do banco (%) das baterias [of]: media das leituras atuais, ponderada
-  /// pela capacidade (= Ah restantes / Ah totais). Sem capacidade de alguma,
-  /// media simples do SOC. Null se nenhuma tiver leitura atual.
   double? bankSoc(Iterable<RemoteBattery> of, [DateTime? now]) {
     final live = this.live(of, now);
     if (live.isEmpty) return null;
@@ -632,7 +796,6 @@ class RemoteBmsClient extends ChangeNotifier {
     return live.fold(0.0, (s, r) => s + r.soc) / live.length;
   }
 
-  /// A leitura e velha demais para ser tratada como atual.
   bool isStale(RemoteReading r, [DateTime? now]) =>
       (now ?? DateTime.now()).difference(r.measuredAt) > staleAfter;
 

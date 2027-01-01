@@ -1,4 +1,4 @@
-package com.example.amphere
+package com.magg.amphere
 
 import io.flutter.embedding.android.FlutterActivity
 
