@@ -1,0 +1,157 @@
+packages:
+  vaga0: !include { file: vaga.yaml, vars: { n: 0 } }
+  vaga1: !include { file: vaga.yaml, vars: { n: 1 } }
+  vaga2: !include { file: vaga.yaml, vars: { n: 2 } }
+
+esphome:
+  name: amphere-esp32
+  friendly_name: Amphere
+  includes:
+    - pareamento.h
+    - conexao.h
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: conexao::preparar(id(servidor_bluetooth));
+    - priority: -100
+      then:
+        - lambda: |-
+            pareamento::iniciar();
+            conexao::iniciar();
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://syssi/esphome-jk-bms@main
+    components: [jk_bms_ble]
+    refresh: 1d
+
+logger:
+  level: DEBUG
+  logs:
+    esp32_ble_tracker: INFO
+    esp32_ble: INFO
+    ble_client: INFO
+    jk_bms_ble: INFO
+    component: INFO
+    sensor: INFO
+    binary_sensor: INFO
+    http_request: INFO
+    http_request.idf: INFO
+
+wifi:
+
+improv_serial:
+
+ota:
+  - platform: esphome
+    password: !secret ota_senha
+
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_chave
+
+time:
+  - platform: sntp
+    id: relogio
+    timezone: America/Sao_Paulo
+
+http_request:
+  timeout: 4s
+  verify_ssl: true
+  follow_redirects: false
+
+output:
+  - platform: gpio
+    id: luz
+    pin:
+      number: GPIO2
+      ignore_strapping_warning: true
+
+binary_sensor:
+  - platform: gpio
+    id: botao
+    internal: true
+    pin:
+      number: GPIO0
+      inverted: true
+      ignore_strapping_warning: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 50ms
+    on_click:
+      - min_length: 15s
+        max_length: 60s
+        then:
+          - lambda: conexao::apagar_tudo();
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          conexao::conferir_botao(id(botao).state);
+          conexao::conferir();
+          id(luz).set_state(conexao::luz());
+  - interval: 1s
+    then:
+      - lambda: |-
+          pareamento::conferir_busca();
+          pareamento::revezar();
+      - if:
+          condition:
+            lambda: return conexao::deve_registrar();
+          then:
+            - http_request.post:
+                url: !lambda return conexao::url_registro();
+                capture_response: true
+                request_headers:
+                  Content-Type: application/json
+                json: conexao::montar_registro(root);
+                on_response:
+                  then:
+                    - lambda: conexao::tratar_registro(response->status_code, body);
+  - interval: 5s
+    then:
+      - if:
+          condition:
+            lambda: return conexao::pode_enviar();
+          then:
+            - http_request.post:
+                url: !lambda return conexao::url_envio();
+                capture_response: true
+                request_headers:
+                  Authorization: !lambda return conexao::autorizacao.c_str();
+                  Content-Type: application/json
+                json: |-
+                  root["hardware_id"] = conexao::identificacao();
+                  pareamento::montar_envio(root, id(relogio).now());
+                on_response:
+                  then:
+                    - lambda: |-
+                        conexao::conferir_acesso(response->status_code);
+                        pareamento::tratar_resposta(response->status_code, body);
+                on_error:
+                  then:
+                    - logger.log:
+                        level: WARN
+                        format: "Falha ao enviar para a API"
+
+esp32_ble:
+  name: Amphere
+  max_connections: 4
+
+esp32_ble_server:
+  id: servidor_bluetooth
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+  on_ble_advertise:
+    - then:
+        - lambda: pareamento::anotar(x);

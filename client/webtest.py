@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-webtest.py — painel Amphere no navegador, SEM Flutter.
-
-Sobe um servidor local (127.0.0.1) que serve a pagina e faz as chamadas a nuvem
-Siseli por tras (sem CORS). Na primeira vez pede conta/senha; depois reutiliza
-os tokens salvos em client/.amphere_token.json (renova sozinho por ~30 dias).
-
-Uso:
-    python3 client/webtest.py                    # usa o cache de tokens
-    python3 client/webtest.py --login            # forca novo login
-    python3 client/webtest.py --allow-unbounded  # libera gravar numericos sem faixa conhecida
-Depois abra http://127.0.0.1:8777
-"""
 
 import base64
 import hashlib
@@ -48,25 +35,23 @@ HOST, PORT = "127.0.0.1", 8777
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.join(HERE, ".amphere_token.json")
 HISTORY_SAMPLE = os.path.join(HERE, "history_sample.json")
-CONFIG_SAMPLE = os.path.join(HERE, "config_sample.json")   # resposta crua dos grupos (debug)
-WRITE_LOG = os.path.join(HERE, "config_writes.log")         # auditoria de gravacoes
+CONFIG_SAMPLE = os.path.join(HERE, "config_sample.json")
+WRITE_LOG = os.path.join(HERE, "config_writes.log")
 
-# Configuracao do inversor
 ALLOW_UNBOUNDED = "--allow-unbounded" in sys.argv
-SESSION_TOKEN = secrets.token_urlsafe(24)   # exigido em todo POST (anti-CSRF)
+SESSION_TOKEN = secrets.token_urlsafe(24)
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 ALLOWED_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
 MAX_BODY = 4096
 
-# Chaves que o proprio app usa no grafico: geracao e consumo (saida AC p/ cargas)
-KEY_GEN = "generationPower"        # kW
-KEY_LOAD = "acOutputActivePower"   # kW
+KEY_GEN = "generationPower"
+KEY_LOAD = "acOutputActivePower"
 HIST_KEYS = [KEY_GEN, KEY_LOAD]
 
 try:
     from zoneinfo import ZoneInfo
     TZ = ZoneInfo(TIMEZONE)
-except Exception:  # Windows sem tzdata: Brasil nao tem horario de verao hoje
+except Exception:
     TZ = timezone(timedelta(hours=-3))
 
 _s = requests.Session()
@@ -75,9 +60,6 @@ _state = {"token": None, "refresh": None, "expires": None, "device": None}
 _station_cache = {"at": 0.0, "value": None}
 
 
-# --------------------------------------------------------------------------
-# utilidades
-# --------------------------------------------------------------------------
 def md5_hex(b):
     return hashlib.md5(b).hexdigest()
 
@@ -110,13 +92,11 @@ def _now():
 
 
 def iso_offset(dt):
-    """2026-12-09T00:00:00-03:00 (formato que o app envia em fromTime/toTime)."""
     s = dt.strftime("%Y-%m-%dT%H:%M:%S%z")
     return s[:-2] + ":" + s[-2:]
 
 
 def to_ms(v):
-    """Converte epoch (s/ms) ou string ISO em epoch ms."""
     if v is None:
         return None
     if isinstance(v, (int, float)):
@@ -144,9 +124,6 @@ def to_num(v):
         return None
 
 
-# --------------------------------------------------------------------------
-# tokens / autenticacao
-# --------------------------------------------------------------------------
 def save_tokens():
     try:
         with open(TOKEN_FILE, "w", encoding="utf-8") as f:
@@ -196,7 +173,6 @@ def _auth():
 
 
 def refresh_token():
-    """Renova o accessToken usando o refreshToken (sem senha)."""
     if not _state["refresh"]:
         return False
     body = json.dumps({"accessToken": _state["token"] or "",
@@ -230,10 +206,9 @@ _auth_lock = threading.Lock()
 
 
 def ensure_auth(force=False):
-    """Token valido do cache -> senao renova -> senao pede senha."""
     if not force and _state["token"] and not _token_expired():
         return
-    with _auth_lock:  # /data e /history chegam juntos: renova uma vez so
+    with _auth_lock:
         if not force and _state["token"] and not _token_expired():
             return
         if refresh_token():
@@ -275,9 +250,6 @@ def _items(data):
     return []
 
 
-# --------------------------------------------------------------------------
-# dados para a pagina
-# --------------------------------------------------------------------------
 def ensure_device():
     if _state["device"] is None:
         lst = _items(api_post("/device/list", {"page": 1, "count": 20}).get("data"))
@@ -287,7 +259,6 @@ def ensure_device():
 
 
 def station_summary():
-    """Energia gerada (hoje/mes/ano/total) da estacao; cache de 60 s."""
     if _station_cache["value"] is not None and time.time() - _station_cache["at"] < 60:
         return _station_cache["value"]
     lst = _items(api_post("/station/list", {"page": 1, "count": 20}).get("data"))
@@ -329,14 +300,12 @@ def _record_time(rec):
 
 
 def parse_history(data):
-    """Aceita os formatos provaveis da resposta e devolve {chave: [(ms, valor)]}."""
     series = {k: {} for k in HIST_KEYS}
 
     def add(key, t, v):
         if key in series and t is not None and v is not None:
             series[key][t] = v
 
-    # formato A: {"generationPower": [...], "acOutputActivePower": [...]}
     if isinstance(data, dict):
         for k in HIST_KEYS:
             pts = data.get(k)
@@ -347,7 +316,6 @@ def parse_history(data):
                     elif isinstance(p, (list, tuple)) and len(p) >= 2:
                         add(k, to_ms(p[0]), to_num(p[1]))
 
-    # formato B: lista de registros
     for rec in _items(data):
         if not isinstance(rec, dict):
             continue
@@ -368,7 +336,6 @@ def parse_history(data):
 
 
 def integrate_kwh(points, max_gap_ms=30 * 60 * 1000):
-    """Integral (trapezio) de kW no tempo -> kWh, ignorando buracos grandes."""
     total = 0.0
     for (t0, v0), (t1, v1) in zip(points, points[1:]):
         dt = t1 - t0
@@ -377,12 +344,9 @@ def integrate_kwh(points, max_gap_ms=30 * 60 * 1000):
     return round(total, 3)
 
 
-# --------------------------------------------------------------------------
-# historico (geracao/consumo): cache em disco + busca por intervalo
-# --------------------------------------------------------------------------
-HIST_CACHE = os.path.join(HERE, ".history_cache.json")  # dias fechados (gitignored)
-HIST_CACHE_DAYS = 90      # retencao do cache
-HIST_PAGE = 1500          # count=5000 e recusado pela API (code 20101)
+HIST_CACHE = os.path.join(HERE, ".history_cache.json")
+HIST_CACHE_DAYS = 90
+HIST_PAGE = 1500
 HIST_MAX_PAGES = 20
 _hist_lock = threading.Lock()
 
@@ -407,7 +371,6 @@ def _hist_cache_write(cache):
 
 
 def _post_retry(path, body, tries=3):
-    """A API as vezes demora mais que o timeout: repete antes de desistir."""
     last = None
     for i in range(tries):
         try:
@@ -419,11 +382,6 @@ def _post_retry(path, body, tries=3):
 
 
 def _fetch_range(dev_id, first, last):
-    """Busca as datas [first, last] numa requisicao de intervalo (paginada) e separa por dia.
-
-    O campo 'total' da resposta e o numero de PAGINAS, nao de registros.
-    Devolve {"AAAA-MM-DD": {"gen": [(ms, kW)], "load": [(ms, kW)]}}.
-    """
     start = datetime(first.year, first.month, first.day, tzinfo=TZ)
     end = (datetime(last.year, last.month, last.day, tzinfo=TZ)
            + timedelta(days=1) - timedelta(seconds=1))
@@ -435,7 +393,7 @@ def _fetch_range(dev_id, first, last):
                 "orderByTimeAsc": True, "keys": HIST_KEYS}
         j = _post_retry("/deviceState/attribute/keys/history", body)
         if page == 1:
-            try:  # resposta crua da primeira pagina (debug)
+            try:
                 with open(HISTORY_SAMPLE, "w", encoding="utf-8") as f:
                     json.dump({"request": body, "response": j}, f, indent=1, ensure_ascii=False)
             except Exception:
@@ -464,15 +422,10 @@ def _entry(day_iso, gen, load):
 
 
 def history_days(days):
-    """Serie de cada dia (lista de datas), na mesma ordem.
-
-    Dias fechados (ate anteontem) saem do cache. Ontem e hoje sempre vem da API.
-    Os dias que faltam saem numa unica busca por intervalo.
-    """
     today = datetime.now(TZ).date()
     yest = today - timedelta(days=1)
     oldest = today - timedelta(days=HIST_CACHE_DAYS)
-    with _hist_lock:  # uma busca por vez: evita duas gravacoes do cache ao mesmo tempo
+    with _hist_lock:
         _, dev_id = ensure_device()
         cache_all = _hist_cache_read()
         cache = cache_all.get(str(dev_id), {})
@@ -490,7 +443,6 @@ def history_days(days):
                 s = series.get(key, {"gen": [], "load": []})
                 e = _entry(key, s["gen"], s["load"])
                 got[key] = e
-                # dia sem dado nenhum nao vai para o cache (pode ser inversor offline)
                 if d < yest and (s["gen"] or s["load"]):
                     cache[key] = e
             for k in [k for k in cache if k < oldest.isoformat()]:
@@ -501,7 +453,6 @@ def history_days(days):
 
 
 def week_summary(end_str=None):
-    """Geracao/consumo (kWh) dos 7 dias terminando em end_str (padrao: hoje)."""
     today = datetime.now(TZ).date()
     end = min(date.fromisoformat(end_str), today) if end_str else today
     days = [end - timedelta(days=i) for i in range(6, -1, -1)]
@@ -512,7 +463,6 @@ def week_summary(end_str=None):
 
 
 def history_for(day_str):
-    """Um dia para o grafico (curva + totais)."""
     day = date.fromisoformat(day_str)
     e = history_days([day])[0]
     start = datetime(day.year, day.month, day.day, tzinfo=TZ)
@@ -527,13 +477,9 @@ def history_for(day_str):
     return result
 
 
-# --------------------------------------------------------------------------
-# configuracao do inversor
-# --------------------------------------------------------------------------
-_config_cache = {"attrs": {}}   # key -> atributo normalizado (whitelist de gravacao)
+_config_cache = {"attrs": {}}
 _write_lock = threading.Lock()
 
-# Acoes destrutivas que esta interface nunca grava.
 BLOCKED_KEYS = {
     "oneClickRestoreToFactorySetting":
         "restauração de fábrica bloqueada nesta interface (apaga toda a configuração do inversor)",
@@ -541,7 +487,6 @@ BLOCKED_KEYS = {
 
 
 def _load_pt():
-    """Traducao pt-BR (o servidor so traz en/zh). Ver client/config_pt.json."""
     try:
         with open(os.path.join(HERE, "config_pt.json"), encoding="utf-8") as f:
             d = json.load(f)
@@ -562,7 +507,6 @@ def _pt_option(key, value, text):
         return t
     return PT["generic"].get(str(text).strip().lower(), str(text))
 
-# "40~58.4", "40 - 58.4", "40.0-58.4", "10 to 120", "-10～50"
 _RANGE_RE = re.compile(
     r"(-?\d+(?:[.,]\d+)?)\s*(?:~|～|–|—|to|até|至|-)\s*(-?\d+(?:[.,]\d+)?)", re.I)
 
@@ -603,7 +547,6 @@ def _norm_attr(a, state_fields):
         why = "faixa permitida desconhecida (o servidor não informou limites)"
     elif kind == "other":
         why = "tipo de valor não suportado nesta versão"
-    # operationMode 2 = "Write" (sem leitura), como o reset de fabrica
     readable = a.get("isReadableConfigAttribute") is not False and a.get("operationMode") != 2
     name_orig = a.get("name") or sf.get("nameDisplay") or key
     unit = a.get("unit") or sf.get("unit") or ""
@@ -629,7 +572,6 @@ def _norm_attr(a, state_fields):
 
 
 def load_config():
-    """Lista os parametros configuraveis (o mesmo que a tela do app oficial)."""
     _, dev_id = ensure_device()
     j = api_get(f"/device/query/attribute/group?deviceId={dev_id}&category=3")
     try:
@@ -666,7 +608,6 @@ def load_config():
 
 
 def validate_write(key, raw):
-    """Regras de seguranca. Devolve o valor a enviar ou levanta ValueError."""
     a = _config_cache["attrs"].get(key)
     if a is None:
         raise ValueError("parâmetro fora da lista de configurações deste inversor")
@@ -705,7 +646,7 @@ def write_config(key, raw):
     value = validate_write(key, raw)
     _, dev_id = ensure_device()
     a = _config_cache["attrs"][key]
-    with _write_lock:  # uma gravacao por vez
+    with _write_lock:
         j = api_post(f"/remote/device/config/write?deviceId={dev_id}",
                      {"id": dev_id, "key": key, "value": value})
     ok = j.get("code") in (0, 200)
@@ -714,17 +655,16 @@ def write_config(key, raw):
             "name": a["name"], "old": a.get("current"), "oldDisplay": a.get("currentDisplay"),
             "new": value, "ok": ok, "code": j.get("code"), "message": msg})
     print(f"[config] {key}: {a.get('currentDisplay')} -> {value}  {'OK' if ok else 'FALHOU'} {msg}")
-    if ok:  # proxima auditoria registra o "antes" correto
+    if ok:
         a["current"] = value
         a["currentDisplay"] = None if a["kind"] == "enum" else value
     return {"ok": ok, "message": msg, "value": value, "data": j.get("data")}
 
 
-_read_sem = threading.BoundedSemaphore(3)  # no maximo 3 leituras simultaneas no dongle
+_read_sem = threading.BoundedSemaphore(3)
 
 
 def extract_read(d, key):
-    """Valor lido do inversor -> (valor_bruto, texto). Aceita os formatos provaveis."""
     if d is None:
         return None, None
     if isinstance(d, list):
@@ -761,19 +701,16 @@ def read_config(key):
         j = api_post(f"/remote/device/config/read?deviceId={dev_id}", {"id": dev_id, "key": key})
     ok = j.get("code") in (0, 200)
     raw, disp = extract_read(j.get("data"), key) if ok else (None, None)
-    if raw is not None:  # passa a valer como "antes" na auditoria
+    if raw is not None:
         a["current"] = raw
         a["currentDisplay"] = disp
     return {"ok": ok, "message": j.get("localMessage") or j.get("message") or "",
             "value": raw, "display": disp}
 
 
-# --------------------------------------------------------------------------
-# backup e restauracao da configuracao (arquivo JSON)
-# --------------------------------------------------------------------------
 BACKUP_FORMAT = "amphere-config-backup"
 BACKUP_VERSION = 1
-MAX_BACKUP_BODY = 2 * 1024 * 1024   # um backup completo passa bem dos 4 KB de MAX_BODY
+MAX_BACKUP_BODY = 2 * 1024 * 1024
 
 
 def _same_value(a, b):
@@ -784,7 +721,6 @@ def _same_value(a, b):
 
 
 def export_config_backup():
-    """Le todos os parametros legiveis do inversor e devolve o backup (dict pronto para JSON)."""
     if not _config_cache["attrs"]:
         load_config()
     readable = [a for a in _config_cache["attrs"].values() if a["readable"]]
@@ -816,7 +752,6 @@ def export_config_backup():
 
 
 def parse_backup(obj):
-    """Valida o formato do backup. Devolve a lista de parametros ou levanta ValueError."""
     if not isinstance(obj, dict) or obj.get("format") != BACKUP_FORMAT:
         raise ValueError("o arquivo não é um backup de configuração do Amphere")
     if obj.get("version") != BACKUP_VERSION:
@@ -837,7 +772,6 @@ def parse_backup(obj):
 
 
 def load_backup_file(path):
-    """Le um arquivo de backup (JSON) e devolve a lista de parametros validada."""
     with open(path, encoding="utf-8") as f:
         try:
             obj = json.load(f)
@@ -847,11 +781,6 @@ def load_backup_file(path):
 
 
 def apply_backup(params, dry_run=True):
-    """Compara o backup com o inversor e, se dry_run=False, grava so o que mudou.
-
-    Devolve uma linha por parametro com status: 'alterar', 'igual', 'pular', 'erro',
-    'gravado' ou 'falhou'. Ao primeiro erro de gravacao, o restante nao e enviado.
-    """
     if not _config_cache["attrs"]:
         load_config()
     rows, pending = [], []
@@ -912,13 +841,9 @@ def apply_backup(params, dry_run=True):
 
 
 def restore_config_file(path, dry_run=True):
-    """Le o arquivo de backup e aplica no inversor (com dry_run=True, so mostra o plano)."""
     return apply_backup(load_backup_file(path), dry_run=dry_run)
 
 
-# --------------------------------------------------------------------------
-# pagina
-# --------------------------------------------------------------------------
 WEB_DIR = os.path.join(HERE, "web")
 WEB_INDEX = os.path.join(WEB_DIR, "index.html")
 STATIC_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
@@ -927,20 +852,18 @@ STATIC_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"
 
 
 def static_file(url_path):
-    """Arquivo estatico de client/web (imagens etc.). None se nao existir/nao permitido."""
     name = url_path.lstrip("/")
     ext = os.path.splitext(name)[1].lower()
     if not name or ext not in STATIC_TYPES:
         return None
     full = os.path.realpath(os.path.join(WEB_DIR, name))
     if not full.startswith(os.path.realpath(WEB_DIR) + os.sep) or not os.path.isfile(full):
-        return None  # bloqueia ../ e caminhos fora da pasta web
+        return None
     with open(full, "rb") as f:
         return f.read(), STATIC_TYPES[ext]
 
 
 def page_html():
-    """Le a pagina a cada requisicao (editar o HTML nao exige reiniciar o servidor)."""
     with open(WEB_INDEX, encoding="utf-8") as f:
         return f.read().replace("__SESSION_TOKEN__", SESSION_TOKEN)
 
@@ -963,11 +886,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
 
     def _host_ok(self):
-        # bloqueia DNS rebinding: so aceita o proprio host local
         return self.headers.get("Host", "") in ALLOWED_HOSTS
 
     def do_POST(self):
-        """Somente leitura/gravacao de configuracao. Protegido contra CSRF."""
         url = urlparse(self.path)
         origin = self.headers.get("Origin")
         if (not self._host_ok() or (origin is not None and origin not in ALLOWED_ORIGINS)
@@ -985,7 +906,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            if url.path == "/config/restore":  # {"backup": {...}, "apply": true|false}
+            if url.path == "/config/restore":
                 params = parse_backup(body.get("backup"))
                 self._json(apply_backup(params, dry_run=body.get("apply") is not True))
                 return

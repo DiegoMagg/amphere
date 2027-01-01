@@ -1,0 +1,71 @@
+name: Build and Deploy to Production
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  HOST: ${{ vars.SERVER_HOST }}
+  POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+  REGISTRATION_OPEN: ${{ vars.REGISTRATION_OPEN || 'true' }}
+  REPOSITORY: amphere
+  SSH_AUTH_SOCK: /tmp/ssh_agent.sock
+  GHCR_USERNAME: diegomagg
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Log in to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ env.GHCR_USERNAME }} --password-stdin
+
+      - name: Build, tag, and push image
+        id: build-image
+        run: |
+          IMAGE=ghcr.io/${{ env.GHCR_USERNAME }}/${{ env.REPOSITORY }}:${{ github.ref_name }}
+          if docker pull $IMAGE 2>/dev/null; then
+            echo "Image already exists, skipping..."
+          else
+            docker build --target runtime -t $IMAGE ./web
+            docker push $IMAGE
+          fi
+          echo "image=$IMAGE" >> $GITHUB_OUTPUT
+
+      - name: Setup SSH
+        run: |
+          mkdir -p ~/.ssh
+          ssh-agent -a $SSH_AUTH_SOCK > /dev/null
+          ssh-add - <<< "${{ secrets.SERVER_KEY }}"
+
+      - name: Deploy
+        env:
+          IMAGE: ${{ steps.build-image.outputs.image }}
+        run: |
+          : "${POSTGRES_PASSWORD:?}"
+          envsubst < "template.yml" > "docker-compose.yml"
+          chmod 600 docker-compose.yml
+          ssh -o StrictHostKeyChecking=no ${{ env.HOST }} "mkdir -p amphere"
+          scp -p -o StrictHostKeyChecking=no docker-compose.yml ${{ env.HOST }}:amphere/docker-compose.yml
+          ssh -o StrictHostKeyChecking=no ${{ env.HOST }} << EOF
+            set -e
+            chmod 600 amphere/docker-compose.yml
+            echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u diegomagg --password-stdin
+            cd amphere
+            docker pull $IMAGE
+            docker compose up -d --force-recreate --wait --wait-timeout 120
+
+            docker images "ghcr.io/diegomagg/amphere" --format "{{.Tag}}" | while read -r tag; do
+              if [ "\$tag" != "${IMAGE##*:}" ] && [ "\$tag" != "<none>" ]; then
+                docker rmi "ghcr.io/diegomagg/amphere:\$tag" || true
+              fi
+            done
+          EOF

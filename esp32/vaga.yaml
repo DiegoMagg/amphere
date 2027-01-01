@@ -1,0 +1,61 @@
+ble_client:
+  - mac_address: 00:00:00:00:00:00
+    id: v${n}_cliente
+
+jk_bms_ble:
+  - ble_client_id: v${n}_cliente
+    protocol_version: JK02_32S
+    throttle: 2s
+    id: v${n}_bms
+
+sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: v${n}_bms
+    total_voltage: { id: "v${n}_tensao" }
+    current: { id: "v${n}_corrente" }
+    power: { id: "v${n}_potencia" }
+    state_of_charge: { id: "v${n}_soc" }
+    capacity_remaining: { id: "v${n}_restante" }
+    total_battery_capacity_setting: { id: "v${n}_capacidade" }
+    charging_cycles: { id: "v${n}_ciclos" }
+    delta_cell_voltage: { id: "v${n}_diferenca" }
+    average_cell_voltage: { id: "v${n}_media" }
+    power_tube_temperature: { id: "v${n}_mosfet" }
+    temperature_sensor_1: { id: "v${n}_t1" }
+    temperature_sensor_2: { id: "v${n}_t2" }
+    balancing_current: { id: "v${n}_balanceamento" }
+    cell_voltage_1: { id: "v${n}_c1" }
+    cell_voltage_2: { id: "v${n}_c2" }
+    cell_voltage_3: { id: "v${n}_c3" }
+    cell_voltage_4: { id: "v${n}_c4" }
+    cell_voltage_5: { id: "v${n}_c5" }
+    cell_voltage_6: { id: "v${n}_c6" }
+    cell_voltage_7: { id: "v${n}_c7" }
+    cell_voltage_8: { id: "v${n}_c8" }
+
+binary_sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: v${n}_bms
+    charging: { id: "v${n}_carga" }
+    discharging: { id: "v${n}_descarga" }
+    balancing: { id: "v${n}_balanceando" }
+
+text_sensor:
+  - platform: jk_bms_ble
+    jk_bms_ble_id: v${n}_bms
+    errors_bitmask_hex: { id: "v${n}_alarmes" }
+
+esphome:
+  on_boot:
+    - priority: 0
+      then:
+        - lambda: |-
+            pareamento::vagas[${n}] = {
+              id(v${n}_cliente),
+              id(v${n}_tensao), id(v${n}_corrente), id(v${n}_potencia), id(v${n}_soc),
+              id(v${n}_restante), id(v${n}_capacidade), id(v${n}_ciclos), id(v${n}_diferenca),
+              id(v${n}_media), id(v${n}_mosfet), id(v${n}_t1), id(v${n}_t2),
+              id(v${n}_balanceamento), id(v${n}_carga), id(v${n}_descarga), id(v${n}_balanceando),
+              id(v${n}_alarmes),
+              {id(v${n}_c1), id(v${n}_c2), id(v${n}_c3), id(v${n}_c4), id(v${n}_c5), id(v${n}_c6), id(v${n}_c7), id(v${n}_c8)},
+            };

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>{% if mode == "register" %}Criar conta{% else %}Entrar{% endif %} · Amphere</title>
+<style nonce="{{ nonce }}">
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:32px;padding:32px 20px;
+background:radial-gradient(70% 45% at 40% 12%,#5a22c8 0,transparent 100%),radial-gradient(60% 40% at 0 30%,#2a3be0b3 0,transparent 100%),linear-gradient(#0b0a3a,#2d1b69 25%,#0a0a0e 62%);
+background-color:#0a0a0e;color:#fff;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.brand{font-size:40px;font-weight:700;letter-spacing:-1.5px;line-height:1}
+.brand b{color:#a58bff}
+main{width:100%;max-width:400px;padding:28px 24px;background:#18181df2;border:1px solid #ffffff1f;border-radius:28px}
+h1{font-size:26px;font-weight:500;line-height:1.2}
+p{color:#a0a0b0;margin-top:6px}
+form{margin-top:22px;display:grid;gap:14px}
+label{display:grid;gap:6px;font-size:14px;color:#c9c9d6}
+input{width:100%;height:52px;padding:0 16px;font:inherit;color:#fff;background:#101014;border:1px solid #55555f;border-radius:16px}
+input:focus-visible{outline:2px solid #a58bff;outline-offset:1px;border-color:transparent}
+small{color:#a0a0b0}
+button{height:52px;margin-top:6px;font:inherit;font-weight:600;color:#121216;background:#fff;border:0;border-radius:26px;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #a58bff;outline-offset:3px}
+.error{margin-top:16px;padding:12px 14px;color:#fff;background:#3a1a1e;border:1px solid #e5484d66;border-radius:16px}
+.switch{margin-top:20px;text-align:center}
+a{color:#a58bff}
+</style>
+</head>
+<body>
+<div class="brand">Amp<b>here</b></div>
+<main>
+{% if mode == "invalid" %}
+<h1>Link inválido</h1>
+<p>Volte ao app Amphere e toque em Entrar de novo.</p>
+{% else %}
+{% if mode == "register" %}
+<h1>Criar conta</h1>
+<p>Acompanhe sua energia solar e suas baterias.</p>
+{% else %}
+<h1>Bem-vindo de volta</h1>
+<p>Entre para acompanhar sua energia solar.</p>
+{% endif %}
+{% if error %}<div class="error" role="alert">{{ error }}</div>{% endif %}
+{% if mode == "register" and not registration_open %}
+<div class="error" role="alert">O cadastro está fechado.</div>
+{% else %}
+<form method="post" action="/oauth/{{ mode }}">
+{% for key, value in auth.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">
+{% endfor %}
+{% if mode == "register" %}
+<label>Nome<input name="name" value="{{ name or '' }}" autocomplete="name" maxlength="64" required></label>
+{% endif %}
+<label>E-mail<input type="email" name="email" value="{{ email or '' }}" autocomplete="username" maxlength="254" required></label>
+{% if mode == "register" %}
+<label>Senha<input type="password" name="password" autocomplete="new-password" minlength="{{ min_length }}" maxlength="{{ max_length }}" required>
+<small>Pelo menos {{ min_length }} caracteres.</small></label>
+<label>Repita a senha<input type="password" name="confirm" autocomplete="new-password" minlength="{{ min_length }}" maxlength="{{ max_length }}" required></label>
+<button>Criar conta</button>
+{% else %}
+<label>Senha<input type="password" name="password" autocomplete="current-password" required></label>
+<button>Entrar</button>
+{% endif %}
+</form>
+{% endif %}
+{% if mode == "register" %}
+<p class="switch">Já tem conta? <a href="{{ login_url }}">Entrar</a></p>
+{% elif registration_open %}
+<p class="switch">Ainda não tem conta? <a href="{{ register_url }}">Criar conta</a></p>
+{% endif %}
+{% endif %}
+</main>
+</body>
+</html>

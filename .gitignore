@@ -1,19 +1,32 @@
-# Segredos locais (refreshToken = equivale a login por ~30 dias)
 client/.amphere_token.json
 client/.history_cache.json
 client/.history_cache.json.tmp
 *.token.json
-# respostas cruas (debug) e auditoria local de gravacoes
 client/history_sample.json
 client/config_sample.json
 client/config_writes.log
+client/probe_output.json
 
-# Python
+extracted/
+analysis/jkbms/
+analysis/*_strings.txt
+
+.history/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+esp32/secrets.yaml
+esp32/.esphome/
+
 __pycache__/
 *.pyc
 
-# Flutter / build
-app/.dart_tool/
-app/build/
-app/.flutter-plugins
-app/.flutter-plugins-dependencies
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+esp32/*.bin
+
+mobile/dev.json

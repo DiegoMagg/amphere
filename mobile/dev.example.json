@@ -1,0 +1,5 @@
+{
+  "AMPHERE_DEV": true,
+  "AMPHERE_API": "http://192.168.15.18:8000",
+  "AMPHERE_TOKEN": "amp_... (token de leitor: docker compose exec api python -m app.cli novo-leitor celular-dev)"
+}

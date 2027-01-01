@@ -1,0 +1,5 @@
+package com.magg.amphere
+
+import io.flutter.embedding.android.FlutterActivity
+
+class MainActivity : FlutterActivity()

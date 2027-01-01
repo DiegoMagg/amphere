@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-siseli_probe.py — valida a API da nuvem Siseli (app Sun House) e descobre a
-variante correta de assinatura IOT-Open-Sign.
-
-Rode VOCE MESMO, na sua maquina. Sua senha NAO e salva nem enviada a ninguem
-alem de solar.siseli.com (o proprio servidor do seu inversor).
-
-Uso:
-    python siseli_probe.py
-(ele pergunta conta e senha; a senha nao aparece na tela)
-
-Precisa de 'requests':  pip install requests
-"""
 
 import base64
 import hashlib
@@ -27,7 +14,7 @@ try:
 except ImportError:
     sys.exit("Instale a dependencia: pip install requests")
 
-OUTFILE = "probe_output.json"  # salvo ao lado deste script, com dados sensiveis apagados
+OUTFILE = "probe_output.json"
 BASE = "https://solar.siseli.com/apis"
 APPID = "LlYa6O4ID8"
 SECRET = b"TrH94mkel4g4cvsiMMnL"
@@ -35,10 +22,8 @@ ALPHABET = string.ascii_uppercase + string.ascii_lowercase + string.digits
 TIMEZONE = "America/Sao_Paulo"
 
 session = requests.Session()
-session.headers.update({"User-Agent": "okhttp/4.9.0"})  # cliente generico
+session.headers.update({"User-Agent": "okhttp/4.9.0"})
 
-# Campos apagados antes de salvar em disco (segredos + dados pessoais).
-# Mantem a ESTRUTURA (nomes/tipos), remove so o valor sensivel.
 REDACT_KEYS = {
     "accesstoken", "refreshtoken", "token", "password", "pwd", "pwd_raw",
     "account", "cellphone", "phone", "email", "iccid", "imei", "mac",
@@ -77,14 +62,13 @@ def nonce() -> str:
 
 
 def sign_string(open_headers: dict) -> str:
-    """Monta 'k=v&k=v' com chaves ordenadas (igual ao _sign do app)."""
     keys = sorted(open_headers.keys())
     return "&".join(f"{k}={open_headers[k]}" for k in keys)
 
 
 def make_sign(variant: str, open_headers: dict) -> str:
     s = sign_string(open_headers).encode("utf-8")
-    b64 = base64.b64encode(s)  # base64Encode(utf8(s))
+    b64 = base64.b64encode(s)
     if variant == "md5(hmac_sha256)":
         return md5_hex(hmac.new(SECRET, b64, hashlib.sha256).digest())
     if variant == "md5(hmac_md5)":
@@ -156,7 +140,6 @@ def looks_ok(resp) -> bool:
     except Exception:
         return False
     code = j.get("code")
-    # sucesso tipico: code == 0 ou 200; falha de assinatura costuma dar outro code/errMsg
     return code in (0, 200, "0", "200") and j.get("data") is not None
 
 

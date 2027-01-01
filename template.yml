@@ -1,0 +1,31 @@
+services:
+  amphere-api:
+    image: ${IMAGE}
+    container_name: amphere-api
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://amphere:${POSTGRES_PASSWORD}@postgres:5432/amphere
+      - DOCS_ENABLED=false
+      - REGISTRATION_OPEN=${REGISTRATION_OPEN}
+      - FORWARDED_ALLOW_IPS=172.16.0.0/12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    expose:
+      - 8000
+    networks:
+      - caddy-proxy
+      - postgres
+
+networks:
+  caddy-proxy:
+    name: caddy-proxy
+    external: true
+
+  postgres:
+    name: postgres
+    external: true
