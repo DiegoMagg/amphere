@@ -1,10 +1,3 @@
-# Firmware 1: descoberta das BMS JK.
-# Só escuta os anúncios Bluetooth (não conecta em nada) e mostra no log
-# endereço, nome e sinal de cada BMS JK encontrada (fabricante 0x0B65).
-#
-# Wi-Fi: sem senha neste arquivo. Ela é informada ao gravar
-# (web.esphome.io → "Configure Wi-Fi") ou pelo ponto de acesso "Amphere-ESP32".
-
 esphome:
   name: amphere-esp32
   friendly_name: Amphere ESP32
@@ -29,7 +22,6 @@ ota:
   - platform: esphome
     password: !secret ota_senha
 
-# Log e atualizações pela rede (criptografado).
 api:
   encryption:
     key: !secret api_chave
@@ -58,7 +50,6 @@ globals:
     type: std::string
     restore_value: false
 
-# Repete a lista para quem conectar ao log depois.
 interval:
   - interval: 30s
     then:

@@ -1,23 +1,23 @@
-# Firmware 2: leitura da BMS JK por Bluetooth (somente leitura) e envio para a API (web/).
-#
-# Segurança: o componente jk_bms_ble envia sozinho apenas 0x97 (informações) e 0x96 (dados).
-# NÃO acrescentar aqui:
-#   - "time_id:" no bloco jk_bms_ble → faria o componente gravar o relógio da BMS (registro 0x6C).
-#     O "time:" global (SNTP) abaixo é seguro: só serve para carimbar as leituras.
-#   - entidades switch / number / select / text / button do jk_bms_ble → gravam configurações.
-#
-# Envio: POST {api_url} a cada 30 s, com "Authorization: Bearer <token do dispositivo>".
-# O token vem de `python -m app.cli novo-dispositivo <nome>` na API e fica no secrets.yaml:
-#   api_url:  "https://SEU-DOMINIO/api/v1/readings"
-#   api_auth: "Bearer amp_..."
-
-substitutions:
-  aux_mac: "C8:47:80:20:2A:50"   # BPack AUX (JK_B2A8S20P, software 11.54)
-  aux_nome: "BPack AUX"
+packages:
+  vaga0: !include { file: vaga.yaml, vars: { n: 0 } }
+  vaga1: !include { file: vaga.yaml, vars: { n: 1 } }
+  vaga2: !include { file: vaga.yaml, vars: { n: 2 } }
 
 esphome:
   name: amphere-esp32
-  friendly_name: Amphere ESP32
+  friendly_name: Amphere
+  includes:
+    - pareamento.h
+    - conexao.h
+  on_boot:
+    - priority: 600
+      then:
+        - lambda: conexao::preparar(id(servidor_bluetooth));
+    - priority: -100
+      then:
+        - lambda: |-
+            pareamento::iniciar();
+            conexao::iniciar();
 
 esp32:
   board: esp32dev
@@ -43,10 +43,6 @@ logger:
     http_request.idf: INFO
 
 wifi:
-  ap:
-    ssid: Amphere-ESP32
-
-captive_portal:
 
 improv_serial:
 
@@ -54,8 +50,8 @@ ota:
   - platform: esphome
     password: !secret ota_senha
 
-# API nativa do ESPHome (log e atualização pela rede local). Não confundir com a API REST.
 api:
+  reboot_timeout: 0s
   encryption:
     key: !secret api_chave
 
@@ -65,128 +61,97 @@ time:
     timezone: America/Sao_Paulo
 
 http_request:
-  timeout: 10s
-  # HTTPS: confere o certificado do servidor (lista de autoridades da Espressif, inclui Let's Encrypt)
+  timeout: 4s
   verify_ssl: true
+  follow_redirects: false
+
+output:
+  - platform: gpio
+    id: luz
+    pin:
+      number: GPIO2
+      ignore_strapping_warning: true
+
+binary_sensor:
+  - platform: gpio
+    id: botao
+    internal: true
+    pin:
+      number: GPIO0
+      inverted: true
+      ignore_strapping_warning: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 50ms
+    on_click:
+      - min_length: 15s
+        max_length: 60s
+        then:
+          - lambda: conexao::apagar_tudo();
 
 interval:
-  - interval: 30s
+  - interval: 100ms
+    then:
+      - lambda: |-
+          conexao::conferir_botao(id(botao).state);
+          conexao::conferir();
+          id(luz).set_state(conexao::luz());
+  - interval: 1s
+    then:
+      - lambda: |-
+          pareamento::conferir_busca();
+          pareamento::revezar();
+      - if:
+          condition:
+            lambda: return conexao::deve_registrar();
+          then:
+            - http_request.post:
+                url: !lambda return conexao::url_registro();
+                capture_response: true
+                request_headers:
+                  Content-Type: application/json
+                json: conexao::montar_registro(root);
+                on_response:
+                  then:
+                    - lambda: conexao::tratar_registro(response->status_code, body);
+  - interval: 5s
     then:
       - if:
           condition:
-            lambda: 'return !isnan(id(aux_tensao).state) && !isnan(id(aux_soc).state);'
+            lambda: return conexao::pode_enviar();
           then:
             - http_request.post:
-                url: !secret api_url
+                url: !lambda return conexao::url_envio();
+                capture_response: true
                 request_headers:
-                  Authorization: !secret api_auth
+                  Authorization: !lambda return conexao::autorizacao.c_str();
                   Content-Type: application/json
                 json: |-
-                  JsonObject b = root["batteries"].to<JsonArray>().add<JsonObject>();
-                  // sensor sem leitura (NaN) vai como null
-                  auto num = [&](const char *k, float v) {
-                    if (std::isnan(v)) b[k] = nullptr; else b[k] = v;
-                  };
-                  auto inteiro = [&](const char *k, float v) {
-                    if (std::isnan(v)) b[k] = nullptr; else b[k] = (long long) lroundf(v);
-                  };
-                  auto bit = [&](const char *k, binary_sensor::BinarySensor *s) {
-                    if (s->has_state()) b[k] = s->state; else b[k] = nullptr;
-                  };
-                  b["mac"] = "${aux_mac}";
-                  b["name"] = "${aux_nome}";
-                  auto agora = id(relogio).now();
-                  if (agora.is_valid()) b["ts"] = (long long) agora.timestamp;
-                  num("voltage", id(aux_tensao).state);
-                  num("current", id(aux_corrente).state);
-                  num("power", id(aux_potencia).state);
-                  inteiro("soc", id(aux_soc).state);
-                  num("remaining_ah", id(aux_restante).state);
-                  num("capacity_ah", id(aux_capacidade).state);
-                  inteiro("cycles", id(aux_ciclos).state);
-                  num("delta_v", id(aux_dif).state);
-                  num("average_cell_v", id(aux_media).state);
-                  num("mos_temp", id(aux_tmos).state);
-                  num("temp1", id(aux_t1).state);
-                  num("temp2", id(aux_t2).state);
-                  num("balancing_current", id(aux_bal_corrente).state);
-                  {
-                    const std::string &hex = id(aux_alarmes).state;
-                    if (id(aux_alarmes).has_state() && !hex.empty())
-                      b["error_bits"] = (unsigned long long) strtoull(hex.c_str(), nullptr, 16);
-                    else b["error_bits"] = nullptr;
-                  }
-                  bit("charging", id(aux_carga));
-                  bit("discharging", id(aux_descarga));
-                  bit("balancing", id(aux_balanceando));
-                  JsonArray c = b["cells"].to<JsonArray>();
-                  for (auto *s : {id(aux_c1), id(aux_c2), id(aux_c3), id(aux_c4),
-                                  id(aux_c5), id(aux_c6), id(aux_c7), id(aux_c8)}) {
-                    if (!std::isnan(s->state)) c.add(s->state);
-                  }
+                  root["hardware_id"] = conexao::identificacao();
+                  pareamento::montar_envio(root, id(relogio).now());
                 on_response:
                   then:
-                    - if:
-                        condition:
-                          lambda: 'return response->status_code != 202;'
-                        then:
-                          - logger.log:
-                              level: WARN
-                              format: "API respondeu %d"
-                              args: ['response->status_code']
+                    - lambda: |-
+                        conexao::conferir_acesso(response->status_code);
+                        pareamento::tratar_resposta(response->status_code, body);
                 on_error:
                   then:
                     - logger.log:
                         level: WARN
                         format: "Falha ao enviar para a API"
 
+esp32_ble:
+  name: Amphere
+  max_connections: 4
+
+esp32_ble_server:
+  id: servidor_bluetooth
+
 esp32_ble_tracker:
   scan_parameters:
     active: false
-
-ble_client:
-  - mac_address: ${aux_mac}
-    id: cliente_aux
-
-jk_bms_ble:
-  - ble_client_id: cliente_aux
-    protocol_version: JK02_32S
-    throttle: 5s
-    id: bms_aux
-
-sensor:
-  - platform: jk_bms_ble
-    jk_bms_ble_id: bms_aux
-    total_voltage:      { id: aux_tensao,   name: "AUX tensão",            internal: true }
-    current:            { id: aux_corrente, name: "AUX corrente",          internal: true }
-    power:              { id: aux_potencia, name: "AUX potência",          internal: true }
-    state_of_charge:    { id: aux_soc,      name: "AUX SOC",               internal: true }
-    capacity_remaining: { id: aux_restante, name: "AUX carga restante",    internal: true }
-    total_battery_capacity_setting: { id: aux_capacidade, name: "AUX capacidade", internal: true }
-    charging_cycles:    { id: aux_ciclos,   name: "AUX ciclos",            internal: true }
-    delta_cell_voltage: { id: aux_dif,      name: "AUX diferença células", internal: true }
-    average_cell_voltage: { id: aux_media,  name: "AUX média células",     internal: true }
-    power_tube_temperature: { id: aux_tmos, name: "AUX temp MOSFET",       internal: true }
-    temperature_sensor_1: { id: aux_t1,     name: "AUX temp T1",           internal: true }
-    temperature_sensor_2: { id: aux_t2,     name: "AUX temp T2",           internal: true }
-    balancing_current:  { id: aux_bal_corrente, name: "AUX corrente balanceamento", internal: true }
-    cell_voltage_1: { id: aux_c1, name: "AUX célula 1", internal: true }
-    cell_voltage_2: { id: aux_c2, name: "AUX célula 2", internal: true }
-    cell_voltage_3: { id: aux_c3, name: "AUX célula 3", internal: true }
-    cell_voltage_4: { id: aux_c4, name: "AUX célula 4", internal: true }
-    cell_voltage_5: { id: aux_c5, name: "AUX célula 5", internal: true }
-    cell_voltage_6: { id: aux_c6, name: "AUX célula 6", internal: true }
-    cell_voltage_7: { id: aux_c7, name: "AUX célula 7", internal: true }
-    cell_voltage_8: { id: aux_c8, name: "AUX célula 8", internal: true }
-
-binary_sensor:
-  - platform: jk_bms_ble
-    jk_bms_ble_id: bms_aux
-    charging:    { id: aux_carga,       name: "AUX carga",       internal: true }
-    discharging: { id: aux_descarga,    name: "AUX descarga",    internal: true }
-    balancing:   { id: aux_balanceando, name: "AUX balanceando", internal: true }
-
-text_sensor:
-  - platform: jk_bms_ble
-    jk_bms_ble_id: bms_aux
-    errors_bitmask_hex: { id: aux_alarmes, name: "AUX alarmes", internal: true }
+  on_ble_advertise:
+    - then:
+        - lambda: pareamento::anotar(x);
